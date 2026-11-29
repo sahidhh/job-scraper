@@ -3,13 +3,10 @@ import type { Check, CheckOutcome } from "@/features/verification/domain/types";
 const WEBHOOK_PATH = "/api/telegram/webhook";
 
 /**
- * Coverage gap closed in the operational-excellence pass (Phase 4): the
- * Telegram webhook (`src/app/api/telegram/webhook/route.ts`, registered by
- * `npm run setup:webhook`) drives digest-mode "Worth Reviewing" pagination
- * but had zero verification coverage. Only meaningful when
- * NOTIFY_MODE=digest -- individual/digest_legacy modes never use the
- * webhook, so this is a clean pass (not a skip) for them rather than a
- * false-positive warning.
+ * Verifies Telegram webhook setup (`src/app/api/telegram/webhook/route.ts`,
+ * registered by `npm run setup:webhook`) whenever `NOTIFY_MODE` uses inline
+ * callback buttons (`digest` pagination or `cards` Applied/Skipped/Closed
+ * actions). Only `individual` / `digest_legacy` modes skip the webhook.
  */
 export function telegramWebhookCheck(): Check {
   return {
@@ -19,8 +16,8 @@ export function telegramWebhookCheck(): Check {
     severity: "medium",
     async run(): Promise<CheckOutcome> {
       const notifyMode = process.env.NOTIFY_MODE ?? "individual";
-      if (notifyMode !== "digest") {
-        return { status: "pass", summary: `Not applicable — NOTIFY_MODE=${notifyMode} doesn't use webhook pagination` };
+      if (notifyMode !== "digest" && notifyMode !== "cards") {
+        return { status: "pass", summary: `Not applicable — NOTIFY_MODE=${notifyMode} doesn't use webhook callbacks` };
       }
 
       const token = process.env.TELEGRAM_BOT_TOKEN;
@@ -32,7 +29,7 @@ export function telegramWebhookCheck(): Check {
           status: "warning",
           summary: "Skipped — TELEGRAM_BOT_TOKEN not set",
           suggestedFix: "See the \"Environment variables\" check for the underlying cause.",
-          affectedSubsystem: "Telegram digest pagination",
+          affectedSubsystem: "Telegram webhook callbacks",
           severityOverride: "low",
         };
       }
@@ -41,10 +38,10 @@ export function telegramWebhookCheck(): Check {
         const missing = [!appUrl && "APP_URL", !callbackSecret && "TELEGRAM_CALLBACK_SECRET"].filter(Boolean).join(" and ");
         return {
           status: "warning",
-          summary: `NOTIFY_MODE=digest but ${missing} not set — "Worth Reviewing" pagination buttons will not work`,
-          probableCause: "Digest mode was enabled without finishing its webhook setup.",
+          summary: `NOTIFY_MODE=${notifyMode} but ${missing} not set — Telegram inline callback buttons will not work`,
+          probableCause: `${notifyMode} mode was enabled without finishing its webhook setup.`,
           suggestedFix: `Set ${missing}, then run \`npm run setup:webhook\`.`,
-          affectedSubsystem: "Telegram digest pagination",
+          affectedSubsystem: "Telegram webhook callbacks",
           docReference: "design/api-reference.md §3.3",
         };
       }
@@ -56,7 +53,7 @@ export function telegramWebhookCheck(): Check {
           return {
             status: "fail",
             summary: "Could not fetch webhook info from Telegram",
-            affectedSubsystem: "Telegram digest pagination",
+            affectedSubsystem: "Telegram webhook callbacks",
           };
         }
 
@@ -70,7 +67,7 @@ export function telegramWebhookCheck(): Check {
               : "No webhook is registered with Telegram",
             probableCause: "`npm run setup:webhook` was never run, or APP_URL changed since it was last run.",
             suggestedFix: "Run `npm run setup:webhook` to (re-)register the webhook URL.",
-            affectedSubsystem: "Telegram digest pagination",
+            affectedSubsystem: "Telegram webhook callbacks",
             docReference: "design/api-reference.md §3.3",
           };
         }
@@ -81,7 +78,7 @@ export function telegramWebhookCheck(): Check {
           summary: `Could not verify webhook registration: ${err instanceof Error ? err.message : String(err)}`,
           probableCause: "Network access to api.telegram.org is blocked, or the request timed out after 8s.",
           suggestedFix: "Check network access and https://status.telegram.org.",
-          affectedSubsystem: "Telegram digest pagination",
+          affectedSubsystem: "Telegram webhook callbacks",
         };
       }
     },

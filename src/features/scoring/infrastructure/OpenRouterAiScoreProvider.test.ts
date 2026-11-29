@@ -94,6 +94,8 @@ describe("OpenRouterAiScoreProvider", () => {
 
     const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string);
     expect(body.messages[1].content).toContain("Senior React Developer");
+    expect(body.temperature).toBe(0);
+    expect(body.response_format.json_schema.schema.properties.reasoning.maxLength).toBe(600);
   });
 
   it("returns sponsorshipConfirmed from the response, defaulting to false when absent or mistyped (AD-53)", async () => {

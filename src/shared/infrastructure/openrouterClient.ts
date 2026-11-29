@@ -7,10 +7,10 @@ const OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions";
 const REQUEST_TIMEOUT_MS = 15_000;
 
 // scoring.md §3: output is a small JSON object (score float + 1-3 sentences).
-// 300 tokens is ample for all valid responses. Omitting max_tokens causes
-// OpenRouter to default to 65535, reserving far more credits than needed and
-// triggering 402 errors once the balance drops below that reservation.
-const DEFAULT_MAX_TOKENS = 300;
+// 600 tokens gives headroom so reasoning + JSON never truncates mid-object,
+// while still bounding OpenRouter credit reservation (omitting max_tokens
+// defaults to 65535 and triggers 402 errors on low balances).
+const DEFAULT_MAX_TOKENS = 600;
 
 export type AiFailureReason =
   | "quota_exceeded"
@@ -57,7 +57,8 @@ export interface OpenRouterJsonResult {
 }
 
 interface OpenRouterChatResponse {
-  choices?: { message?: { content?: string } }[];
+  provider?: string;
+  choices?: { finish_reason?: string; message?: { content?: string } }[];
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
@@ -82,7 +83,7 @@ async function sendOpenRouterRequest(
   model: string,
   maxTokens: number,
   body: Record<string, unknown>,
-): Promise<{ content: string; usage: TokenUsage }> {
+): Promise<{ content: string; usage: TokenUsage; finishReason: string | null; provider: string | null }> {
   try {
     const response = await fetchWithRetry(
       OPENROUTER_API_URL,
@@ -112,14 +113,19 @@ async function sendOpenRouterRequest(
       promptTokens: responseBody.usage?.prompt_tokens ?? null,
       completionTokens: responseBody.usage?.completion_tokens ?? null,
     };
+    const choice = responseBody.choices?.[0];
+    const finishReason = choice?.finish_reason ?? null;
+    const provider = responseBody.provider ?? null;
 
-    const content = responseBody.choices?.[0]?.message?.content;
+    const content = choice?.message?.content;
     if (!content) {
-      console.warn(`[openrouter] model=${model} max_tokens=${maxTokens} status=200 reason=malformed_response`);
+      console.warn(
+        `[openrouter] model=${model} max_tokens=${maxTokens} status=200 reason=malformed_response finish_reason=${finishReason ?? "unknown"} completion_tokens=${usage.completionTokens ?? "unknown"} provider=${provider ?? "unknown"}`,
+      );
       throw new OpenRouterError("OpenRouter response missing message content", "malformed_response", usage);
     }
 
-    return { content, usage };
+    return { content, usage, finishReason, provider };
   } catch (err) {
     if (err instanceof OpenRouterError) throw err;
     const reason: AiFailureReason = err instanceof Error && err.name === "AbortError" ? "timeout" : "unknown";
@@ -138,10 +144,11 @@ export async function callOpenRouterJson(request: OpenRouterJsonRequest): Promis
   const model = requireEnv("OPENROUTER_MODEL");
   const maxTokens = Number(optionalEnv("OPENROUTER_MAX_TOKENS", String(DEFAULT_MAX_TOKENS)));
 
-  const { content, usage } = await sendOpenRouterRequest(apiKey, model, maxTokens, {
+  const { content, usage, finishReason, provider } = await sendOpenRouterRequest(apiKey, model, maxTokens, {
     model,
     messages: request.messages,
     max_tokens: maxTokens,
+    temperature: 0,
     response_format: {
       type: "json_schema",
       json_schema: { name: request.schemaName, strict: true, schema: request.schema },
@@ -151,7 +158,10 @@ export async function callOpenRouterJson(request: OpenRouterJsonRequest): Promis
   try {
     return { payload: JSON.parse(content) as unknown, usage };
   } catch {
-    console.warn(`[openrouter] model=${model} max_tokens=${maxTokens} status=200 reason=malformed_response`);
+    const preview = content.slice(0, 200).replace(/[\r\n]+/g, " ");
+    console.warn(
+      `[openrouter] model=${model} max_tokens=${maxTokens} status=200 reason=malformed_response finish_reason=${finishReason ?? "unknown"} completion_tokens=${usage.completionTokens ?? "unknown"} provider=${provider ?? "unknown"} content_prefix=${preview}`,
+    );
     throw new OpenRouterError("OpenRouter response content is not valid JSON", "malformed_response", usage);
   }
 }

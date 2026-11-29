@@ -14,23 +14,40 @@ describe("SupabaseMatchedJobsRepository", () => {
   it("maps rows to MatchedJob, taking the scoped ai_score or null", async () => {
     const { client, builder } = mockSupabaseClient({
       data: [
-        { title: "Senior React Dev", description: "React, Node", job_scores: [{ ai_score: 0.8, role_selection_id: "role-1" }] },
+        { title: "React Dev", description: "React, Node", job_scores: [{ ai_score: 0.8, role_selection_id: "role-1" }] },
         { title: "Backend Dev", description: "Go", job_scores: [] },
       ],
       error: null,
     });
     const repo = new SupabaseMatchedJobsRepository(client);
 
-    const result = await repo.findRoleMatchedJobs("role-1", ["React Developer"]);
+    const result = await repo.findRoleMatchedJobs("role-1", ["React Dev"]);
 
     expect(result).toEqual([
-      { title: "Senior React Dev", description: "React, Node", aiScore: 0.8 },
+      { title: "React Dev", description: "React, Node", aiScore: 0.8 },
       { title: "Backend Dev", description: "Go", aiScore: null },
     ]);
     expect(builder.eq).toHaveBeenCalledWith("job_scores.role_selection_id", "role-1");
-    expect(builder.or).toHaveBeenCalledWith(
-      "title.ilike.%React Developer%",
-    );
+    expect(builder.or).toHaveBeenCalledWith(expect.stringMatching(/^title\.ilike\.%React Dev%,/));
+  });
+
+  it("matches titles the same way ingest does: allowlist in, denylist out", async () => {
+    const { client, builder } = mockSupabaseClient({
+      data: [
+        { title: "Dot Net Developer", description: "", job_scores: [] },
+        { title: "Backend Engineer", description: "", job_scores: [] },
+        { title: "Senior Full Stack Developer", description: "", job_scores: [] },
+        { title: "QA Engineer", description: "", job_scores: [] },
+      ],
+      error: null,
+    });
+    const repo = new SupabaseMatchedJobsRepository(client);
+
+    const result = await repo.findRoleMatchedJobs("role-1", ["Full Stack Developer"]);
+
+    expect(result.map((j) => j.title)).toEqual(["Dot Net Developer", "Backend Engineer"]);
+    const clauses = String(builder.or?.mock.calls[0]?.[0]).split(",");
+    expect(clauses).toEqual(expect.arrayContaining(["title.ilike.%developer%", "title.ilike.%backend%"]));
   });
 
   it("getScrapeRuns maps scrape_run rows to ScrapeRunDataPoint", async () => {

@@ -239,4 +239,18 @@ describe("NaukriScraper", () => {
     expect(classifyScrapeFailure(await creditPromise.catch((e) => e))).toBe("blocked");
     expect(creditFetch).toHaveBeenCalledTimes(1);
   });
+
+  it("passes fetchDetails: true only when NAUKRI_FETCH_DETAILS=true", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () => jsonResponse([]));
+    const scraper = createNaukriScraper({
+      fetchFn,
+      env: { APIFY_TOKEN: "tok_test", NAUKRI_KEYWORDS_PER_RUN: "1", NAUKRI_FETCH_DETAILS: "true" },
+      nowFn: () => MONDAY_IST,
+    });
+
+    await scraper.fetchJobs([], []);
+
+    const body = JSON.parse(String(fetchFn.mock.calls[0]?.[1]?.body));
+    expect(body.fetchDetails).toBe(true);
+  });
 });

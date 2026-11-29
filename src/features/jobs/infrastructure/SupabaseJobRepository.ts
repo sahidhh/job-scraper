@@ -16,6 +16,7 @@ import { computeJobStats, judgedScore } from "@/features/jobs/domain/computeJobS
 import { isAboveShrug } from "@/features/scoring/domain/scoreBands";
 import { normalizeCompanyName } from "@/features/companies/domain/normalizeCompanyName";
 import type { JobSource } from "@/shared/domain/enums";
+import { jobMatchesRoles } from "@/shared/domain/roleMatch";
 import { buildRoleFilter, sanitizeRoleForFilter } from "@/shared/infrastructure/roleFilter";
 import type { TypedSupabaseClient } from "@/shared/infrastructure/supabaseClient";
 import { toAppError } from "@/shared/infrastructure/supabaseError";
@@ -401,7 +402,10 @@ export class SupabaseJobRepository implements JobRepository {
     const roleFilter = buildRoleFilter(expandedRoles);
     if (!roleFilter) return [];
 
-    // Query 1: fetch "done" IDs from job_scores.
+    const PAGE_SIZE = 1000;
+
+    // Query 1: fetch "done" IDs from job_scores (paginated past PostgREST's
+    // 1,000-row cap so done rows beyond page 1 are never dropped).
     // A job is "done" for this (role_selection, resume_version) and must be
     // excluded from the scoring queue if either:
     //   (a) ai_score IS NOT NULL — fully scored, or
@@ -415,22 +419,28 @@ export class SupabaseJobRepository implements JobRepository {
     // Rows with keyword_score >= keywordThreshold, ai_score IS NULL and
     // retry_count < maxAiRetries are NOT excluded — they represent recoverable
     // AI call failures that should still be retried.
-    const { data: doneRows, error: doneError } = await this.client
-      .from("job_scores")
-      .select("job_id")
-      .eq("role_selection_id", roleSelectionId)
-      .eq("resume_version", resumeVersion)
-      .or(
-        `ai_score.not.is.null,keyword_score.lt.${keywordThreshold},retry_count.gte.${maxAiRetries}`,
-      );
-    if (doneError) throw toAppError(doneError);
-    const doneIdSet = new Set((doneRows ?? []).map((row) => row.job_id));
+    const doneIdSet = new Set<string>();
+    for (let from = 0; ; from += PAGE_SIZE) {
+      const { data: doneRows, error: doneError } = await this.client
+        .from("job_scores")
+        .select("job_id")
+        .eq("role_selection_id", roleSelectionId)
+        .eq("resume_version", resumeVersion)
+        .or(
+          `ai_score.not.is.null,keyword_score.lt.${keywordThreshold},retry_count.gte.${maxAiRetries}`,
+        )
+        .order("job_id", { ascending: true })
+        .range(from, from + PAGE_SIZE - 1);
+      if (doneError) throw toAppError(doneError);
+      const rows = doneRows ?? [];
+      for (const row of rows) doneIdSet.add(row.job_id);
+      if (rows.length < PAGE_SIZE) break;
+    }
 
-    // Query 2: fetch IDs of all active, eligible candidate jobs matching the
-    // role filter. Selecting only `id` keeps this query URL small regardless of
-    // how large the done set grows (fixes the 414 URI Too Long regression
-    // introduced when the scoring-loop fix expanded doneIds from ~50 to ~400+
-    // entries).
+    // Query 2: fetch IDs and titles of all active, eligible candidate jobs
+    // matching the role prefilter (paginated past PostgREST's 1,000-row cap).
+    // Selecting only `id, title` keeps this query small regardless of how large
+    // the done set grows while letting us enforce TITLE_DENYLIST in memory.
     //
     // `ineligible_reason is null` closes the second scoring loop (AD-51): a
     // hard-excluded job (geo-locked remote / onsite refusing sponsorship) keeps
@@ -443,19 +453,28 @@ export class SupabaseJobRepository implements JobRepository {
     // matches.sql) -- they're ranked by manual_score, not overall_score, and
     // have no job_scores row by design, so without this filter they'd be
     // re-fetched and AI-scored (real token cost) on every run forever.
-    const { data: candidateRows, error: candidateError } = await this.client
-      .from("jobs")
-      .select("id")
-      .eq("is_active", true)
-      .is("ineligible_reason", null)
-      .neq("source", "routine_agent")
-      .or(roleFilter);
-    if (candidateError) throw toAppError(candidateError);
+    const candidateRows: { id: string; title: string }[] = [];
+    for (let from = 0; ; from += PAGE_SIZE) {
+      const { data, error: candidateError } = await this.client
+        .from("jobs")
+        .select("id, title")
+        .eq("is_active", true)
+        .is("ineligible_reason", null)
+        .neq("source", "routine_agent")
+        .or(roleFilter)
+        .order("id", { ascending: true })
+        .range(from, from + PAGE_SIZE - 1);
+      if (candidateError) throw toAppError(candidateError);
+      const rows = (data ?? []) as { id: string; title: string }[];
+      candidateRows.push(...rows);
+      if (rows.length < PAGE_SIZE) break;
+    }
 
-    // Set difference in memory: candidates not already done.
-    const eligibleIds = (candidateRows ?? [])
-      .map((row) => (row as { id: string }).id)
-      .filter((id) => !doneIdSet.has(id));
+    // Set difference + ingest-parity title check (expandedRoles OR allowlist,
+    // minus token-safe denylist) in memory.
+    const eligibleIds = candidateRows
+      .filter((row) => !doneIdSet.has(row.id) && jobMatchesRoles({ title: row.title }, expandedRoles))
+      .map((row) => row.id);
     if (eligibleIds.length === 0) return [];
 
     // Query 3+: fetch full job rows for eligible IDs in bounded chunks so that

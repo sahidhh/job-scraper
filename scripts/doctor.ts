@@ -1,7 +1,7 @@
 import { createSupabaseServiceClient, SUPABASE_SECRET_KEY_ENV_VARS } from "@/shared/infrastructure/supabaseClient";
 import { SUPABASE_PUBLISHABLE_KEY_ENV_VARS } from "@/shared/infrastructure/supabase/env";
 import { hasAnyEnv } from "@/shared/infrastructure/env";
-import { checkRequiredVar, checkOptionalVar, type EnvCheckResult } from "@/shared/infrastructure/envCheck";
+import { checkRequiredVar, checkOptionalVar, checkWebhookEnvVars, type EnvCheckResult } from "@/shared/infrastructure/envCheck";
 import { checkSupabaseConnectivity, checkTelegramToken } from "@/shared/infrastructure/connectivityCheck";
 
 // Environment/connectivity check (Phase 7 dev-experience polish) -- run
@@ -42,11 +42,17 @@ async function main(): Promise<void> {
     checkOptionalVar("KEYWORD_THRESHOLD", "defaults to 0.25"),
     checkOptionalVar("NOTIFY_THRESHOLD", "defaults to 0.75"),
     checkOptionalVar("NOTIFY_MODE", "defaults to individual"),
-    checkOptionalVar("APP_URL", "digest \"open dashboard\" links will be omitted"),
     checkOptionalVar("WELLFOUND_FEED_URL", "Wellfound adapter auto-disables"),
     checkOptionalVar("APIFY_TOKEN", "Naukri & NaukriGulf Apify scrapers auto-skip"),
   ];
   printResults("Optional (deliberate defaults exist)", optional);
+
+  const webhookVars = checkWebhookEnvVars();
+  const notifyMode = process.env.NOTIFY_MODE ?? "individual";
+  printResults(
+    `Telegram webhook (${notifyMode === "cards" || notifyMode === "digest" ? `required for NOTIFY_MODE=${notifyMode}` : "optional"})`,
+    webhookVars,
+  );
 
   const connectivity: EnvCheckResult[] = [];
   if (hasAnyEnv("SUPABASE_URL") && hasAnyEnv(...SUPABASE_SECRET_KEY_ENV_VARS)) {
@@ -57,7 +63,7 @@ async function main(): Promise<void> {
   connectivity.push(await checkTelegramToken());
   printResults("Connectivity", connectivity);
 
-  const all = [...cronRequired, ...webRequired, ...optional, ...connectivity];
+  const all = [...cronRequired, ...webRequired, ...optional, ...webhookVars, ...connectivity];
   const failCount = all.filter((r) => r.status === "fail").length;
   const warnCount = all.filter((r) => r.status === "warning").length;
 

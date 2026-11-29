@@ -14,6 +14,7 @@ import type {
   StatusBreakdownEntry,
   TokenUsageStats,
 } from "@/features/insights/domain/types";
+import { jobMatchesRoles } from "@/shared/domain/roleMatch";
 import { buildRoleFilter } from "@/shared/infrastructure/roleFilter";
 import type { TypedSupabaseClient } from "@/shared/infrastructure/supabaseClient";
 import { toAppError } from "@/shared/infrastructure/supabaseError";
@@ -79,11 +80,13 @@ export class SupabaseMatchedJobsRepository implements MatchedJobsRepository {
       .returns<MatchedJobRow[]>();
     if (error) throw toAppError(error);
 
-    return (data ?? []).map((row) => ({
-      title: row.title,
-      description: row.description,
-      aiScore: row.job_scores[0]?.ai_score ?? null,
-    }));
+    return (data ?? [])
+      .filter((row) => jobMatchesRoles({ title: row.title }, expandedRoles))
+      .map((row) => ({
+        title: row.title,
+        description: row.description,
+        aiScore: row.job_scores[0]?.ai_score ?? null,
+      }));
   }
 
   async getScrapeRuns(): Promise<ScrapeRunDataPoint[]> {

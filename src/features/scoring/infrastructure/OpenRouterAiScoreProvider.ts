@@ -22,7 +22,7 @@ const SCHEMA = {
   type: "object",
   properties: {
     score: { type: "number" },
-    reasoning: { type: "string" },
+    reasoning: { type: "string", maxLength: 600 },
     // AD-53: the model classifies sponsorship (a read/extract task it's good
     // at); scoreJob applies the numeric eligibility cap in code.
     sponsorshipConfirmed: { type: "boolean" },

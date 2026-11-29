@@ -1,8 +1,9 @@
-// Builds a PostgREST `.or()` filter that matches a job's title OR description
-// against any of the expanded role terms (decisions.md AD-15). Lives in
-// `shared/infrastructure` so both the jobs repository and the insights
-// repository can use it without crossing the "no feature imports another
-// feature's infrastructure" rule (architecture.md §5 rule 5).
+import { TITLE_ALLOWLIST } from "@/shared/config/candidate-constraints";
+
+// Builds a PostgREST `.or()` filter that matches a job's title against
+// any expanded role term OR TITLE_ALLOWLIST (parity with ingest roleMatch.ts).
+// Lives in `shared/infrastructure` so both jobs and insights repositories
+// can use it without crossing feature boundaries (architecture.md §5 rule 5).
 
 // PostgREST .or() filter syntax treats `,`, `(`, `)` as structural and
 // `%`/`*` as wildcards -- strip them from role strings before interpolating
@@ -14,10 +15,21 @@ export function sanitizeRoleForFilter(role: string): string {
 }
 
 // Returns a PostgREST .or() filter matching title against any
-// expandedRoles term, or null if no usable terms remain after sanitizing.
+// expandedRoles term or TITLE_ALLOWLIST term, or null if no usable roles exist.
 export function buildRoleFilter(expandedRoles: readonly string[]): string | null {
   const sanitizedRoles = expandedRoles.map(sanitizeRoleForFilter).filter((role) => role.length > 0);
   if (sanitizedRoles.length === 0) return null;
 
-  return sanitizedRoles.map((role) => `title.ilike.%${role}%`).join(",");
+  const seenLower = new Set<string>();
+  const terms: string[] = [];
+  for (const rawTerm of [...sanitizedRoles, ...TITLE_ALLOWLIST]) {
+    const cleaned = sanitizeRoleForFilter(rawTerm);
+    const lower = cleaned.toLowerCase();
+    if (cleaned.length > 0 && !seenLower.has(lower)) {
+      seenLower.add(lower);
+      terms.push(cleaned);
+    }
+  }
+
+  return terms.map((role) => `title.ilike.%${role}%`).join(",");
 }

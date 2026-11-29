@@ -44,14 +44,15 @@ describe("callOpenRouterJson", () => {
     const body = JSON.parse(init.body as string);
     expect(body.model).toBe("test-model");
     expect(body.messages).toEqual([{ role: "user", content: "hello" }]);
-    expect(body.max_tokens).toBe(300);
+    expect(body.max_tokens).toBe(600);
+    expect(body.temperature).toBe(0);
     expect(body.response_format).toEqual({
       type: "json_schema",
       json_schema: { name: "role_expansion", strict: true, schema: { type: "object" } },
     });
   });
 
-  it("sends max_tokens: 300 by default", async () => {
+  it("sends max_tokens: 600 and temperature: 0 by default", async () => {
     const fetchMock = vi.fn().mockResolvedValue(chatResponse({ score: 0.8, reasoning: "ok" }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -59,7 +60,8 @@ describe("callOpenRouterJson", () => {
     expect(payload).toBeDefined();
 
     const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string);
-    expect(body.max_tokens).toBe(300);
+    expect(body.max_tokens).toBe(600);
+    expect(body.temperature).toBe(0);
   });
 
   it("sends OPENROUTER_MAX_TOKENS when the env var is set", async () => {
@@ -126,13 +128,19 @@ describe("callOpenRouterJson", () => {
     expect((err as OpenRouterError).reason).toBe("malformed_response");
   });
 
-  it("throws OpenRouterError with reason malformed_response (not unknown) when content is not valid JSON", async () => {
+  it("throws OpenRouterError with reason malformed_response (not unknown) and logs diagnostic fields when content is not valid JSON", async () => {
     // Regression test: a JSON.parse failure used to fall through to the
     // generic catch block and get classified as "unknown" instead of
     // "malformed_response".
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const longTruncated = `{"score":0.8,"reasoning":"${"x".repeat(250)}`;
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
-        JSON.stringify({ choices: [{ message: { content: "not json {" } }], usage: { prompt_tokens: 100, completion_tokens: 20 } }),
+        JSON.stringify({
+          provider: "DeepInfra",
+          choices: [{ finish_reason: "length", message: { content: longTruncated } }],
+          usage: { prompt_tokens: 100, completion_tokens: 450 },
+        }),
         { status: 200 },
       ),
     );
@@ -142,6 +150,19 @@ describe("callOpenRouterJson", () => {
 
     expect(err).toBeInstanceOf(OpenRouterError);
     expect((err as OpenRouterError).reason).toBe("malformed_response");
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining("finish_reason=length"),
+    );
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining("completion_tokens=450"),
+    );
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining("provider=DeepInfra"),
+    );
+    const loggedLine = String(warnSpy.mock.calls[0]?.[0] ?? "");
+    expect(loggedLine).toContain(longTruncated.slice(0, 200));
+    expect(loggedLine).not.toContain(longTruncated);
+    warnSpy.mockRestore();
   });
 
   it("attaches already-billed token usage to the thrown error when content is missing or invalid", async () => {

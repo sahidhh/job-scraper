@@ -38,3 +38,14 @@ export function checkOptionalVar(name: string, fallbackDescription: string): Env
   }
   return { status: "pass", label: name, detail: "set" };
 }
+
+export function checkWebhookEnvVars(): EnvCheckResult[] {
+  const notifyMode = process.env.NOTIFY_MODE ?? "individual";
+  if (notifyMode === "cards" || notifyMode === "digest") {
+    return [checkRequiredVar("APP_URL"), checkRequiredVar("TELEGRAM_CALLBACK_SECRET")];
+  }
+  return [
+    checkOptionalVar("APP_URL", "digest \"open dashboard\" links and webhook setup will be omitted"),
+    checkOptionalVar("TELEGRAM_CALLBACK_SECRET", "Telegram inline button webhook verification skipped"),
+  ];
+}

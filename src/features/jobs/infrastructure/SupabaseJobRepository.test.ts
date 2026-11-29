@@ -204,7 +204,7 @@ describe("SupabaseJobRepository", () => {
       // job-2 is "done"; job-1 is the only eligible candidate.
       const { client, builders } = queuedSupabaseClient([
         { data: [{ job_id: "job-2" }], error: null }, // Query 1: done IDs
-        { data: [{ id: "job-1" }], error: null },      // Query 2: candidate IDs
+        { data: [{ id: "job-1", title: "React Developer" }], error: null },      // Query 2: candidate IDs
         { data: [jobRow], error: null },                // Query 3: chunk fetch for job-1
       ]);
       const repo = new SupabaseJobRepository(client);
@@ -267,11 +267,11 @@ describe("SupabaseJobRepository", () => {
       expect(doneBuilder.eq).toHaveBeenCalledWith("resume_version", 1);
       expect(doneBuilder.or).toHaveBeenCalledWith("ai_score.not.is.null,keyword_score.lt.0.25,retry_count.gte.3");
 
-      // Query 2: candidates query selects only id (no large NOT IN in URL).
-      expect(candidatesBuilder.select).toHaveBeenCalledWith("id");
+      // Query 2: candidates query selects only id + title (no large NOT IN in URL).
+      expect(candidatesBuilder.select).toHaveBeenCalledWith("id, title");
       expect(candidatesBuilder.eq).toHaveBeenCalledWith("is_active", true);
       expect(candidatesBuilder.or).toHaveBeenCalledWith(
-        "title.ilike.%React Developer%,title.ilike.%Frontend Engineer%",
+        expect.stringMatching(/^title\.ilike\.%React Developer%,title\.ilike\.%Frontend Engineer%,/),
       );
       expect(candidatesBuilder.not).not.toHaveBeenCalled();
 
@@ -285,7 +285,7 @@ describe("SupabaseJobRepository", () => {
       // candidateIds and end up in eligibleIds.
       const { client, builders } = queuedSupabaseClient([
         { data: [], error: null },              // Query 1: no done rows
-        { data: [{ id: "job-1" }], error: null }, // Query 2: job-1 is a candidate
+        { data: [{ id: "job-1", title: "React Developer" }], error: null }, // Query 2: job-1 is a candidate
         { data: [jobRow], error: null },          // Query 3: chunk returns job-1
       ]);
       const repo = new SupabaseJobRepository(client);
@@ -307,7 +307,7 @@ describe("SupabaseJobRepository", () => {
       // before anything enforced it.
       const { client, builders } = queuedSupabaseClient([
         { data: [], error: null },
-        { data: [{ id: "job-1" }], error: null },
+        { data: [{ id: "job-1", title: "React Developer" }], error: null },
         { data: [jobRow], error: null },
       ]);
       const repo = new SupabaseJobRepository(client);
@@ -327,7 +327,7 @@ describe("SupabaseJobRepository", () => {
       // re-wrote the same null and bumped retry_count -- forever.
       const { client, builders } = queuedSupabaseClient([
         { data: [], error: null },
-        { data: [{ id: "job-1" }], error: null },
+        { data: [{ id: "job-1", title: "React Developer" }], error: null },
         { data: [jobRow], error: null },
       ]);
       const repo = new SupabaseJobRepository(client);
@@ -344,7 +344,7 @@ describe("SupabaseJobRepository", () => {
       // "done" set and would be re-fetched/AI-scored every run forever.
       const { client, builders } = queuedSupabaseClient([
         { data: [], error: null },
-        { data: [{ id: "job-1" }], error: null },
+        { data: [{ id: "job-1", title: "React Developer" }], error: null },
         { data: [jobRow], error: null },
       ]);
       const repo = new SupabaseJobRepository(client);
@@ -376,8 +376,83 @@ describe("SupabaseJobRepository", () => {
       expect(builders).toHaveLength(2);
       const candidatesBuilder = builders[1] as Record<string, ReturnType<typeof vi.fn>>;
       expect(candidatesBuilder.or).toHaveBeenCalledWith(
-        "title.ilike.%Engineer Backend Remote%",
+        expect.stringMatching(/^title\.ilike\.%Engineer Backend Remote%,/),
       );
+    });
+
+    // Parity with ingest (roleMatch.ts jobMatchesRoles): expanded roles OR
+    // TITLE_ALLOWLIST, minus TITLE_DENYLIST. Before this, allowlist-only titles
+    // were ingested but never reached scoring.
+    it("selects allowlist titles and drops denylist titles like ingest does", async () => {
+      const fullStackPack = [
+        "Full Stack Engineer",
+        "Full Stack Developer",
+        "Software Engineer",
+        "Frontend Developer",
+        "Backend Developer",
+        "React Developer",
+        "Node.js Developer",
+        "Web Developer",
+      ];
+      const allowed = [
+        { id: "dotnet-space", title: "Dot Net Developer" },
+        { id: "dotnet", title: ".NET Developer" },
+        { id: "fullstack", title: "Fullstack Developer" },
+        { id: "full-stack", title: "Full-Stack Developer" },
+        { id: "backend-eng", title: "Backend Engineer" },
+      ];
+      const denied = [
+        { id: "senior", title: "Senior Full Stack Developer" },
+        { id: "java", title: "Java Developer" },
+        { id: "qa", title: "QA Engineer" },
+      ];
+      const { client, builders } = queuedSupabaseClient([
+        { data: [], error: null },
+        { data: [...allowed, ...denied], error: null },
+        { data: allowed.map(({ id }) => ({ ...jobRow, id })), error: null },
+      ]);
+      const repo = new SupabaseJobRepository(client);
+
+      const result = await repo.findUnscored("role-selection-1", fullStackPack, 1, 0.25, 3);
+
+      expect(result.map((j) => j.id)).toEqual(allowed.map(({ id }) => id));
+      const candidatesBuilder = builders[1] as Record<string, ReturnType<typeof vi.fn>>;
+      const clauses = String(candidatesBuilder.or?.mock.calls[0]?.[0]).split(",");
+      expect(clauses).toEqual(
+        expect.arrayContaining([
+          "title.ilike.%developer%",
+          "title.ilike.%.net%",
+          "title.ilike.%fullstack%",
+          "title.ilike.%full-stack%",
+          "title.ilike.%backend%",
+        ]),
+      );
+      const chunkBuilder = builders[2] as Record<string, ReturnType<typeof vi.fn>>;
+      expect(chunkBuilder.in).toHaveBeenCalledWith("id", allowed.map(({ id }) => id));
+    });
+
+    it("paginates done IDs and candidates past the PostgREST 1,000-row cap", async () => {
+      const doneIds = Array.from({ length: 1500 }, (_, i) => `done-${i}`);
+      const candidates = [...doneIds, "eligible-1"].map((id) => ({ id, title: "React Developer" }));
+      const { client, builders } = queuedSupabaseClient([
+        { data: doneIds.slice(0, 1000).map((id) => ({ job_id: id })), error: null }, // Query 1 page 1
+        { data: doneIds.slice(1000).map((id) => ({ job_id: id })), error: null },    // Query 1 page 2
+        { data: candidates.slice(0, 1000), error: null },                           // Query 2 page 1
+        { data: candidates.slice(1000), error: null },                              // Query 2 page 2
+        { data: [{ ...jobRow, id: "eligible-1" }], error: null },                   // Query 3 chunk
+      ]);
+      const repo = new SupabaseJobRepository(client);
+
+      const result = await repo.findUnscored("role-selection-1", ["React Developer"], 1, 0.25, 3);
+
+      expect(result.map((j) => j.id)).toEqual(["eligible-1"]);
+      expect(builders).toHaveLength(5);
+      const [done1, done2, cand1, cand2, chunk] = builders as Record<string, ReturnType<typeof vi.fn>>[];
+      expect(done1?.range).toHaveBeenCalledWith(0, 999);
+      expect(done2?.range).toHaveBeenCalledWith(1000, 1999);
+      expect(cand1?.range).toHaveBeenCalledWith(0, 999);
+      expect(cand2?.range).toHaveBeenCalledWith(1000, 1999);
+      expect(chunk?.in).toHaveBeenCalledWith("id", ["eligible-1"]);
     });
 
     it("returns an empty array without querying when every role is sanitized to empty", async () => {
@@ -399,7 +474,7 @@ describe("SupabaseJobRepository", () => {
       const { client, builders } = queuedSupabaseClient([
         { data: doneIds.map((id) => ({ job_id: id })), error: null },           // Query 1: done IDs
         {                                                                         // Query 2: all 5 candidates
-          data: [...doneIds, "eligible-1", "eligible-2"].map((id) => ({ id })),
+          data: [...doneIds, "eligible-1", "eligible-2"].map((id) => ({ id, title: "React Developer" })),
           error: null,
         },
         { data: eligibleJobRows, error: null },                                   // Query 3: chunk for 2 eligible
@@ -427,7 +502,7 @@ describe("SupabaseJobRepository", () => {
       const chunkRows2 = eligibleIds.slice(100).map((id) => ({ ...jobRow, id }));
       const { client, builders } = queuedSupabaseClient([
         { data: [], error: null },                                // Query 1: no done IDs
-        { data: eligibleIds.map((id) => ({ id })), error: null }, // Query 2: 150 candidates
+        { data: eligibleIds.map((id) => ({ id, title: "React Developer" })), error: null }, // Query 2: 150 candidates
         { data: chunkRows1, error: null },                        // Query 3: chunk 1 (100 IDs)
         { data: chunkRows2, error: null },                        // Query 4: chunk 2 (50 IDs)
       ]);
@@ -449,7 +524,7 @@ describe("SupabaseJobRepository", () => {
       // All candidates are in the done set → eligibleIds is empty → no chunk query.
       const { client, builders } = queuedSupabaseClient([
         { data: [{ job_id: "job-1" }], error: null },  // Query 1: job-1 is done
-        { data: [{ id: "job-1" }], error: null },       // Query 2: job-1 is the only candidate
+        { data: [{ id: "job-1", title: "React Developer" }], error: null },       // Query 2: job-1 is the only candidate
         // No Query 3 — eligibleIds is empty after set difference.
       ]);
       const repo = new SupabaseJobRepository(client);

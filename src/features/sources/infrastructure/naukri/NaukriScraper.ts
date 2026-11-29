@@ -167,6 +167,7 @@ export function createNaukriScraper(deps: NaukriScraperDeps = {}): JobSourceScra
       const maxJobs = parsePositiveInt(env.NAUKRI_MAX_JOBS, DEFAULT_MAX_JOBS);
       const experience = env.NAUKRI_EXPERIENCE?.trim() || DEFAULT_EXPERIENCE;
       const freshness = env.NAUKRI_FRESHNESS?.trim() || DEFAULT_FRESHNESS;
+      const fetchDetails = env.NAUKRI_FETCH_DETAILS?.trim().toLowerCase() === "true";
 
       const rawJobs: RawJob[] = [];
       for (const keyword of selected) {
@@ -177,7 +178,7 @@ export function createNaukriScraper(deps: NaukriScraperDeps = {}): JobSourceScra
             maxJobs,
             experience,
             freshness,
-            fetchDetails: false,
+            fetchDetails,
             walkin: false,
           },
           { env, fetchFn },
