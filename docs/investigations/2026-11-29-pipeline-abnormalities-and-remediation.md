@@ -1,6 +1,6 @@
 # Job-Scraper Pipeline Abnormalities — Synthesized Investigation & Remediation (2026-11-29)
 
-> **Status:** Track A (DB/config fixes) and Track B (`2dde914`, TDD code fixes) are deployed and verified on DietPi (`/opt/job-scraper`). Only Telegram webhook secret registration (`TELEGRAM_CALLBACK_SECRET` on Vercel + DietPi, then `npm run setup:webhook`) awaits owner action.
+> **Status:** Resolved (`2026-11-29`). Track A (DB/config fixes), Track B (`2dde914`, TDD code fixes), and Telegram webhook registration (`setup:webhook`) are deployed and verified live on DietPi (`/opt/job-scraper`) and Vercel. Task `#229` is closed.
 
 ---
 
@@ -49,5 +49,5 @@ Between `2026-11-25` and `2026-11-29`, the daily `job-scraper` pipeline exited `
 
 ## 3. Verification & Remaining Open Action
 - **Code gates (`2dde914`):** `npm run verify` (`tsc --noEmit`, `eslint .`, Vitest `145` files / `1,258` tests, `next build` `23/23` pages) and `npm run check:service-role-boundary` passed.
-- **DietPi live gates (`2dde914`):** `14` stale `*.bak-20261126-*` files removed; `npm run score` (`56/56` scored, `53` AI ok, `0` failed); `npm run notify` sent `1` new card; `0/70` Nov 25–29 jobs remain unscored.
-- **Open owner action:** Verify/set the 5 server env vars in Vercel (`TELEGRAM_CALLBACK_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`), add matching `TELEGRAM_CALLBACK_SECRET` to `worker:/opt/job-scraper/.env`, run `npm run setup:webhook`, and tap one card button to confirm `job_state` updates.
+- **DietPi live gates (`2dde914`):** `14` stale `*.bak-20261126-*` files removed; `npm run doctor` (`0` failing, `1` warning for optional `WELLFOUND_FEED_URL`); `npm run score` (`56/56` scored, `53` AI ok, `0` failed); `npm run notify` sent `1` new card; `0/70` Nov 25–29 jobs remain unscored.
+- **Telegram webhook live (`21:55 IST`):** `npm run setup:webhook` registered `https://job-scraper-liart.vercel.app/api/telegram/webhook`; Telegram flushed `pending_update_count: 2 -> 0` and updated `job_state` (`Applied` on `46836c69...`, `Not Interested` on `8439772f...`). Task `#229` closed.
