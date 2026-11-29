@@ -1,26 +1,24 @@
-# Handoff #225 (#197 follow-up), 2026-11-25
+# Handoff — Pipeline Remediation & #229 Verification, 2026-11-29
 
 ## Next action (<2 min)
-- Open `/settings` in `job-scraper`, disable `naukri` and `naukrigulf`, and enable working sources (`remotive`, `himalayas`, ATS boards, or `jsearch`/`adzuna` after adding keys to `worker:/opt/job-scraper/.env`).
+- Open Vercel Dashboard → `job-scraper` → Settings → Environment Variables, confirm/set `TELEGRAM_CALLBACK_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY`, add the matching `TELEGRAM_CALLBACK_SECRET` to `worker:/opt/job-scraper/.env`, and run `npm run setup:webhook` on `worker`.
 
 ## State
-- **Repo `main` (`3fe4480` + doc commits):** `verified` (`npm run verify` 143/143 files / 1,207 tests passed at `3fe4480`; `check:service-role-boundary` + GitHub `CI` + `Database migrations` green).
-- **DietPi `/opt/job-scraper` (`3fe4480`):** `verified` (`job-scraper.timer` enabled for `08:30 IST` daily; `doctor`, anon RLS `0` rows, Telegram card ping, OpenRouter probe, and `cleanup-bloat --execute` `2,266` deleted / `44` archived passed).
-- **OpenRouter scoring model:** `verified` (`mistralai/mistral-small-3.2-24b-instruct`, `$0.075/$0.200`, `67-116` out tokens at `OPENROUTER_MAX_TOKENS=300`).
-- **Naukri / NaukriGulf:** `verified blocked` (`jobapi/v3/search` returns HTTP `406 recaptcha required` from residential DietPi IP with 20 valid Chrome cookies in `/home/dietpi/.cookies/naukri.json`; `naukrigulf` is stubbed).
-- **Docs & KB:** `verified` (`docs/operations/dietpi-deployment-and-model-eval.md`, `design/*.md`, `PROJECT_STATE.md`, `OPERATIONS.md`, `kb/projects/job-scraper-overview.md`, `kb/projects/dietpi-manual.md`, `worker:/srv/work/MANUAL.md`).
+- **Repo `main` (`2dde914`):** `verified` (`npm run verify` 145/145 Vitest files / 1,258 tests / `tsc --noEmit` / `eslint .` / `next build` 23/23 pages + `npm run check:service-role-boundary` passed).
+- **DietPi `/opt/job-scraper` (`2dde914`):** `verified` (`job-scraper.timer` active at `08:30 IST`; 14 `.bak-20261126-*` files cleaned; `OPENROUTER_MAX_TOKENS=600` & `APP_URL` set; `npm run doctor` green except `TELEGRAM_CALLBACK_SECRET` missing).
+- **Track A & B pipeline proof:** `verified` (`Full Stack Pack` expanded 8 -> 16; 5 free sources re-enabled in `app_settings.enabled_sources`; 19 pre-fix India `0.40` rows cleared; live `npm run score` scored `56/56` with `53/53` AI calls passing / `0` `malformed_response`; `70/70` jobs since Nov 25 now scored; `#229` Check 4 Gulf `0.40` cap verified on Saudi + UAE jobs; `npm run notify` sent `1` new card).
+- **Investigation report:** `docs/investigations/2026-11-29-pipeline-abnormalities-and-remediation.md` (mirrored to `~/kb/investigations/job-scraper-pipeline-abnormalities-2026-11-29.md` and `~/kb/projects/job-scraper-overview.md`).
 
 ## Open
-1. Switch `enabled_sources` in `/settings` away from `naukri`/`naukrigulf` (`#225`) — verify next `08:30 IST` run via `ssh worker "journalctl -u job-scraper.service -n 50 --no-pager"` (`inserted > 0`).
-2. Migrate Vercel & GitHub Actions secrets to `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` / `SUPABASE_SECRET_KEY` and check depleted Google AI Studio BYOK quota for `google/gemini-2.5-flash` (`#225`) — verify via `npm run doctor`.
-3. Decision awaiting user: push local `job-scraper` `main` doc commits to `origin/main`, and confirm deleting gitignored `.agent/` (backup at `C:\Users\sahid\backups\job-scraper-agent-2026-11-20`).
+1. Register Telegram webhook (`setup:webhook`) after confirming Vercel's 5 webhook server env vars (`TELEGRAM_CALLBACK_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`), then tap one Telegram card button (`Applied`/`Skip`) to verify `job_state` updates.
+2. Confirm whether the `2` Nov 27 cards and today's `1` card (`Python Application Developer`) arrived in Telegram to close `#229`.
+3. Optional tuning: lower `NOTIFY_THRESHOLD` from `0.75` to `0.70` on `worker:/opt/job-scraper/.env` (9 active scored jobs sit at `0.70`), or run `npm run validate-sources -- --include-disabled` to re-probe the 24 disabled Greenhouse/Lever/Ashby boards.
 
 ## Gotchas
-- `OPENROUTER_MAX_TOKENS=300` breaks hybrid reasoning models (`ling-3.0-flash`, `hy4-flash`, `inkling-2-mini` -> `malformed_response`) and `:free` shared pools (`429`); keep pure non-reasoning instruct models unless raising the token cap.
-- `supabase/setup-cli@v1` v3 defaults `supabase db push` to local unless `--remote --yes` is passed (`.github/workflows/migrate.yml`).
-- `naukri.com/jobapi/v3/search` requires real-browser JS/reCAPTCHA clearance that cookie replay via `fetch` does not satisfy.
-- `ssh worker` lands in `fish` shell; wrap multi-statement remote commands in `bash -s` (stdin/base64).
+- `scripts/rescore.ts` deletes all `job_scores` rows for the active `(role_selection_id, resume_version)` including inactive history (`1,101` rows) and `notify.ts` has no age filter; always scope SQL deletes narrowly when recovering prompt bugs.
+- `telegramWebhookCheck` and `doctor.ts` now fail/warn when `NOTIFY_MODE=cards` (or `digest`) lacks `APP_URL`, `TELEGRAM_CALLBACK_SECRET`, or a matching `getWebhookInfo` URL.
+- `ssh worker` lands in `fish` shell; wrap multi-statement remote commands in `bash -s`.
 
 ## Uncommitted/leftovers
-- `C:\Users\sahid\repos\GitHub\job-scraper`: `scripts/outreach/apply_copilot.py` (pre-existing untracked, leave untouched), `.agent/` (gitignored Tier 3 plan), local `main` ahead of `origin/main`.
-- `worker:/opt/job-scraper`: clean at `3fe4480` (no stray files).
+- `C:\Users\sahid\repos\GitHub\job-scraper`: `scripts/outreach/apply_copilot.py` (pre-existing untracked, leave untouched).
+- `worker:/opt/job-scraper`: `.env.bak-20261129-trackA` (pre-Track-A `.env` backup, mode `0600`).

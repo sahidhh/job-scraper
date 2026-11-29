@@ -1,6 +1,6 @@
 # Project State
 
-Snapshot of what this repository is and does, updated through the v1.4 production-verification-framework build and its v1.x operational-excellence follow-up pass (2026-07-05). This is the **first document to read** for a human or AI session picking this project up cold — it summarizes and cross-references the deeper docs rather than duplicating them. For a faster, terser AI-specific version, see `AI_HANDOFF.md`.
+Snapshot of what this repository is and does, updated through the DietPi Apify migration, `#226` Gulf/India tuning, and the `2026-11-29` pipeline remediation (`2dde914`). This is the **first document to read** for a human or AI session picking this project up cold — it summarizes and cross-references the deeper docs rather than duplicating them. For a faster, terser AI-specific version, see `AI_HANDOFF.md`.
 
 ## 1. What This Is
 
@@ -37,9 +37,9 @@ The `design/` vs `docs/` split, and which files in each are current vs. historic
 scrape.ts → score.ts → notify.ts     (DietPi systemd timer 08:30 IST; manual GH Actions dispatch)
 ```
 
-1. **Scrape** — across `app_settings.enabled_sources` (Greenhouse/Lever/Ashby/MyCareersFuture/JSearch/Adzuna/Remotive/Himalayas/Wellfound/RemoteOK; `#197` added `NaukriScraper` and stubbed `NaukriGulfScraper`, though Naukri API is currently blocked at HTTP `406 recaptcha required`), normalize to `RawJob[]`, filter by title against active expanded roles + drop `minYears > 3`, tag geography (`tagLocations`), dedup cross-source by fingerprint (`computeFingerprint.ts`), upsert into `jobs`.
-2. **Score** — for each unscored job matching the active role: cheap keyword overlap score always; if it clears `KEYWORD_THRESHOLD`, one gated OpenRouter AI call for a 0–1 relevance score + reasoning (`mistralai/mistral-small-3.2-24b-instruct` live on DietPi at `OPENROUTER_MAX_TOKENS=300`).
-3. **Notify** — jobs with `ai_score >= NOTIFY_THRESHOLD` not already in `notifications_log`, optionally narrowed by `NotificationPreferences`, sent as Telegram cards (`NOTIFY_MODE=cards` with inline `st:*` status callbacks) or digests, then marked notified.
+1. **Scrape** — across `app_settings.enabled_sources` (currently `naukri`, `naukrigulf`, `greenhouse`, `lever`, `mycareersfuture`, `remotive`, `himalayas`; `ashby`, `jsearch` [`RAPIDAPI_KEY`], `adzuna` [`ADZUNA_APP_ID`/`ADZUNA_APP_KEY`], `wellfound`, and `remoteok` remain off), normalize to `RawJob[]`, filter by title (`shared/domain/roleMatch.ts`: `expandedRoles` OR `TITLE_ALLOWLIST`, minus token-safe `TITLE_DENYLIST`) + drop `minYears > 3`, tag geography (`tagLocations`: `india | singapore | uae | saudi | qatar | remote`), dedup cross-source by fingerprint (`computeFingerprint.ts`), upsert into `jobs`.
+2. **Score** — `findUnscored()` selects active eligible jobs with parity to ingest (`buildRoleFilter` + `jobMatchesRoles`) and paginates `job_scores`/`jobs` in 1,000-row chunks. For each job: cheap keyword overlap score always; if it clears `KEYWORD_THRESHOLD`, one gated OpenRouter AI call (`mistralai/mistral-small-3.2-24b-instruct`, `temperature: 0`, `OPENROUTER_MAX_TOKENS=600`, `reasoning.maxLength=600`).
+3. **Notify** — jobs with `ai_score >= NOTIFY_THRESHOLD` not already in `notifications_log`, optionally narrowed by `NotificationPreferences`, sent as Telegram cards (`NOTIFY_MODE=cards` with inline `st:applied|skipped|closed` callbacks via `/api/telegram/webhook`) or digests, then marked notified.
 
 Full diagrams: `design/architecture.md` §3–7. Full data-flow sequence diagrams: `design/technical-design.md` §6. Operational rollout record: `docs/operations/dietpi-deployment-and-model-eval.md`.
 
@@ -49,14 +49,20 @@ Full diagrams: `design/architecture.md` §3–7. Full data-flow sequence diagram
 
 | Source | Config | Notes |
 |---|---|---|
-| Greenhouse | per-company `board_token` in `companies` | |
-| Lever | per-company `board_token` | |
-| Ashby | per-company `board_token` | |
-| Wellfound | `WELLFOUND_FEED_URL` env var (optional) | Degrades to zero jobs, not a failure, if unset (AD-10) |
-| RemoteOK | none (public feed) | Near-zero yield for this project's geo filters — disabled via `REMOTEOK_DISABLED=true` in `scrape.yml`; see `docs/remoteok-evaluation.md` |
-| MyCareersFuture | none (public API) | Singapore-specific, small but real volume |
+| Naukri | `APIFY_TOKEN`, `NAUKRI_*`, `NAUKRI_FETCH_DETAILS` | Enabled; Apify actor (`muhammetakkurtt/naukri-job-scraper`), Mon–Fri IST |
+| NaukriGulf | `APIFY_TOKEN`, `NAUKRIGULF_*` | Enabled; UAE/Saudi/Qatar (`country` `17,14,13`), Sun–Fri IST |
+| Greenhouse | per-company `board_token` in `companies` | Enabled; 16 active / 20 disabled boards |
+| Lever | per-company `board_token` | Enabled; 8 active / 2 disabled boards |
+| MyCareersFuture | none (public API) | Enabled; Singapore-specific |
+| Remotive | none (public API) | Enabled; remote jobs |
+| Himalayas | none (public API) | Enabled; remote jobs |
+| Ashby | per-company `board_token` | Disabled (`4` active boards, near-zero recent yield) |
+| Adzuna | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | Disabled (keys unset on DietPi) |
+| JSearch | `RAPIDAPI_KEY` | Disabled (key unset; failed Nov 12–17 in GHA) |
+| Wellfound | `WELLFOUND_FEED_URL`, `WELLFOUND_DISABLED=true` | Disabled; degrades to zero jobs if unset (AD-10) |
+| RemoteOK | `REMOTEOK_DISABLED=true` | Disabled; near-zero yield for target geos (`docs/remoteok-evaluation.md`) |
 
-Geography is hardcoded to `india \| singapore \| uae \| remote` (`location_tag` enum) — see `design/scope.md` §6 for what expanding this requires.
+Geography supports `india | singapore | uae | saudi | qatar | remote` (`location_tag` enum) — see `design/scope.md` §6 and migration `20261126000001_location_tag_saudi_qatar.sql`.
 
 ## 5. AI Pipeline
 
