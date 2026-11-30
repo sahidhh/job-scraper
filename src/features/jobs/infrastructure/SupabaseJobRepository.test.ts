@@ -196,6 +196,56 @@ describe("SupabaseJobRepository", () => {
         expect.objectContaining({ is_active: true, inactive_reason: null }),
       );
     });
+
+    it("records a same-batch repost (same source, fingerprint and description) as a duplicate of the inserted row (#242)", async () => {
+      const first = makeJob({ source: "mycareersfuture", sourceJobId: "aaa", description: "Same text" });
+      const repost = makeJob({ source: "mycareersfuture", sourceJobId: "bbb", description: "Same text\n", url: "https://example.com/jobs/bbb" });
+      const { client, builders } = queuedSupabaseClient([
+        { data: [], error: null }, // existing-key lookup
+        { data: [], error: null }, // fingerprint lookup (no match)
+        { data: null, error: null }, // jobs upsert
+        { data: { id: "inserted-id" }, error: null }, // inserted canonical id lookup
+        { data: null, error: null }, // job_duplicates upsert
+        { data: null, error: null }, // canonical touch
+      ]);
+      const repo = new SupabaseJobRepository(client);
+
+      const result = await repo.upsertMany([first, repost]);
+
+      expect(result).toEqual({ inserted: 1, updated: 0, duplicates: 1 });
+      const upsertRows = (builders[2]!.upsert!.mock.calls[0] as unknown[])[0] as Record<string, unknown>[];
+      expect(upsertRows).toHaveLength(1);
+      expect(upsertRows[0]).toHaveProperty("source_job_id", "aaa");
+      expect(builders[3]!.eq).toHaveBeenCalledWith("source_job_id", "aaa");
+      const duplicateRows = (builders[4]!.upsert!.mock.calls[0] as unknown[])[0] as Record<string, unknown>[];
+      expect(duplicateRows).toEqual([
+        expect.objectContaining({
+          canonical_job_id: "inserted-id",
+          source: "mycareersfuture",
+          source_job_id: "bbb",
+          url: "https://example.com/jobs/bbb",
+        }),
+      ]);
+    });
+
+    it("inserts both jobs when the fingerprint matches but the descriptions differ (#242)", async () => {
+      const sde1 = makeJob({ sourceJobId: "1", title: "SDE I", description: "Junior duties" });
+      const sde2 = makeJob({ sourceJobId: "2", title: "SDE II", description: "Senior duties" });
+      expect(computeFingerprint(sde1)).toBe(computeFingerprint(sde2));
+      const { client, builders } = queuedSupabaseClient([
+        { data: [], error: null },
+        { data: [], error: null },
+        { data: null, error: null },
+      ]);
+      const repo = new SupabaseJobRepository(client);
+
+      const result = await repo.upsertMany([sde1, sde2]);
+
+      expect(result).toEqual({ inserted: 2, updated: 0, duplicates: 0 });
+      expect(builders).toHaveLength(3);
+      const upsertRows = (builders[2]!.upsert!.mock.calls[0] as unknown[])[0] as unknown[];
+      expect(upsertRows).toHaveLength(2);
+    });
   });
 
   describe("findUnscored", () => {

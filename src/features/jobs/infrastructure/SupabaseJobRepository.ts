@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { JobRepository } from "@/features/jobs/domain/JobRepository";
 import type {
   CompanyHistoryPage,
@@ -228,6 +229,10 @@ function toUpsertRow(job: NormalizedJob, fingerprint: string): JobInsertRow {
   };
 }
 
+function hashDescription(description: string): string {
+  return createHash("sha256").update(description.trim()).digest("hex");
+}
+
 function jobKey(source: JobSource, sourceJobId: string): string {
   return `${source}:${sourceJobId}`;
 }
@@ -280,6 +285,12 @@ export class SupabaseJobRepository implements JobRepository {
       const toUpsert: { job: NormalizedJob; fingerprint: string }[] = [];
       const duplicateRows: JobDuplicateInsertRow[] = [];
       const canonicalJobIdsSeen = new Set<string>();
+      // Same-batch reposts: a candidate-new job with the same fingerprint,
+      // source and identical description as an EARLIER candidate-new job in
+      // this batch is not inserted; it is recorded against the first job's
+      // row once that row exists (#242).
+      const firstByRepostKey = new Map<string, NormalizedJob>();
+      const batchRepostDuplicates: { job: NormalizedJob; first: NormalizedJob }[] = [];
 
       for (const entry of withFingerprint) {
         const { job, fingerprint } = entry;
@@ -293,7 +304,14 @@ export class SupabaseJobRepository implements JobRepository {
           duplicateRows.push(toDuplicateRow(job, canonicalJobId));
           canonicalJobIdsSeen.add(canonicalJobId);
         } else {
-          toUpsert.push(entry);
+          const repostKey = `${fingerprint}|${job.source}|${hashDescription(job.description)}`;
+          const first = firstByRepostKey.get(repostKey);
+          if (first) {
+            batchRepostDuplicates.push({ job, first });
+          } else {
+            firstByRepostKey.set(repostKey, job);
+            toUpsert.push(entry);
+          }
         }
       }
 
@@ -305,6 +323,12 @@ export class SupabaseJobRepository implements JobRepository {
             { onConflict: "source,source_job_id" },
           );
         if (error) throw toAppError(error);
+      }
+
+      for (const { job, first } of batchRepostDuplicates) {
+        const firstId = await this.findJobId(first.source, first.sourceJobId);
+        duplicateRows.push(toDuplicateRow(job, firstId));
+        canonicalJobIdsSeen.add(firstId);
       }
 
       if (duplicateRows.length > 0) {
@@ -322,6 +346,18 @@ export class SupabaseJobRepository implements JobRepository {
     }
 
     return { inserted, updated, duplicates };
+  }
+
+  private async findJobId(source: JobSource, sourceJobId: string): Promise<string> {
+    const { data, error } = await this.client
+      .from("jobs")
+      .select("id")
+      .eq("source", source)
+      .eq("source_job_id", sourceJobId)
+      .maybeSingle();
+    if (error) throw toAppError(error);
+    if (!data) throw new Error(`upsertMany: inserted job ${jobKey(source, sourceJobId)} not found`);
+    return data.id;
   }
 
   // Fingerprints that already belong to a persisted job, regardless of
