@@ -197,6 +197,84 @@ describe("SupabaseJobRepository", () => {
       );
     });
 
+    it("does not upsert a row deactivated as duplicate; refreshes its canonical via the duplicate path (#242)", async () => {
+      const seenAgain = makeJob({ source: "mycareersfuture", sourceJobId: "dup-1" });
+      const { client, builders } = queuedSupabaseClient([
+        { data: [{ source_job_id: "dup-1", inactive_reason: "duplicate" }], error: null }, // existing-key lookup
+        { data: [{ source_job_id: "dup-1", canonical_job_id: "canon-1" }], error: null }, // job_duplicates lookup
+        { data: null, error: null }, // job_duplicates upsert
+        { data: null, error: null }, // canonical touch
+      ]);
+      const repo = new SupabaseJobRepository(client);
+
+      const result = await repo.upsertMany([seenAgain]);
+
+      expect(result).toEqual({ inserted: 0, updated: 0, duplicates: 1 });
+      expect(builders).toHaveLength(4);
+      // No jobs-table upsert: only lookups, the job_duplicates upsert and the canonical touch ran.
+      expect(builders[0]!.upsert).not.toHaveBeenCalled();
+      expect(builders[1]!.upsert).not.toHaveBeenCalled();
+      expect(builders[1]!.eq).toHaveBeenCalledWith("source", "mycareersfuture");
+      expect(builders[2]!.upsert).toHaveBeenCalledTimes(1);
+      const duplicateRows = (builders[2]!.upsert!.mock.calls[0] as unknown[])[0] as Record<string, unknown>[];
+      expect(duplicateRows).toEqual([
+        expect.objectContaining({ canonical_job_id: "canon-1", source: "mycareersfuture", source_job_id: "dup-1" }),
+      ]);
+      expect(builders[3]!.in).toHaveBeenCalledWith("id", ["canon-1"]);
+    });
+
+    it("skips a duplicate-deactivated row that has no job_duplicates row (#242)", async () => {
+      const seenAgain = makeJob({ source: "mycareersfuture", sourceJobId: "dup-2" });
+      const { client, builders } = queuedSupabaseClient([
+        { data: [{ source_job_id: "dup-2", inactive_reason: "duplicate" }], error: null },
+        { data: [], error: null }, // job_duplicates lookup: none
+      ]);
+      const repo = new SupabaseJobRepository(client);
+
+      const result = await repo.upsertMany([seenAgain]);
+
+      expect(result).toEqual({ inserted: 0, updated: 0, duplicates: 0 });
+      expect(builders).toHaveLength(2);
+    });
+
+    it("still upserts (reactivates) an expired row that is seen again (#242)", async () => {
+      const seenAgain = makeJob({ sourceJobId: "exp-1" });
+      const { client, builders } = queuedSupabaseClient([
+        { data: [{ source_job_id: "exp-1", inactive_reason: "expired" }], error: null }, // existing-key lookup
+        { data: null, error: null }, // upsert
+      ]);
+      const repo = new SupabaseJobRepository(client);
+
+      const result = await repo.upsertMany([seenAgain]);
+
+      expect(result).toEqual({ inserted: 0, updated: 1, duplicates: 0 });
+      expect(builders).toHaveLength(2);
+      const rows = (builders[1]!.upsert!.mock.calls[0] as unknown[])[0] as Record<string, unknown>[];
+      expect(rows).toEqual([expect.objectContaining({ source_job_id: "exp-1", is_active: true })]);
+    });
+
+    it("never picks a duplicate-deactivated row as the cross-source canonical (#242)", async () => {
+      const otherSource = makeJob({ source: "wellfound", sourceJobId: "w-1", url: "https://wellfound.com/jobs/w-1" });
+      const fingerprint = computeFingerprint(otherSource);
+      const { client, builders } = queuedSupabaseClient([
+        { data: [], error: null },
+        {
+          data: [
+            { id: "dup-row", fingerprint, inactive_reason: "duplicate" },
+            { id: "kept-row", fingerprint, inactive_reason: null },
+          ],
+          error: null,
+        },
+        { data: null, error: null },
+        { data: null, error: null },
+      ]);
+      const repo = new SupabaseJobRepository(client);
+
+      await repo.upsertMany([otherSource]);
+
+      expect(builders[3]!.in).toHaveBeenCalledWith("id", ["kept-row"]);
+    });
+
     it("records a same-batch repost (same source, fingerprint and description) as a duplicate of the inserted row (#242)", async () => {
       const first = makeJob({ source: "mycareersfuture", sourceJobId: "aaa", description: "Same text" });
       const repost = makeJob({ source: "mycareersfuture", sourceJobId: "bbb", description: "Same text\n", url: "https://example.com/jobs/bbb" });

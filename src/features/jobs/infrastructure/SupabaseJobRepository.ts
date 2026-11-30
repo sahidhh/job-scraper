@@ -266,7 +266,14 @@ export class SupabaseJobRepository implements JobRepository {
 
     for (let i = 0; i < jobs.length; i += UPSERT_BATCH_SIZE) {
       const batch = jobs.slice(i, i + UPSERT_BATCH_SIZE);
-      const existingKeys = await this.findExistingKeys(batch);
+      const existingKeyReasons = await this.findExistingKeys(batch);
+      const existingKeys = new Set(existingKeyReasons.keys());
+
+      // Rows deactivated as `duplicate` (#242) must stay inactive: an upsert
+      // would set is_active = true and overwrite their fields. Treat a new
+      // sighting as a duplicate sighting of the canonical job instead.
+      const duplicateKeyed = batch.filter((job) => existingKeyReasons.get(jobKey(job.source, job.sourceJobId)) === "duplicate");
+      const canonicalByDuplicateKey = await this.findCanonicalByDuplicateKeys(duplicateKeyed);
 
       // Fingerprint computed once per job and reused below (partitioning,
       // duplicate lookup, upsert payload) instead of recomputing it per step.
@@ -294,7 +301,16 @@ export class SupabaseJobRepository implements JobRepository {
 
       for (const entry of withFingerprint) {
         const { job, fingerprint } = entry;
-        if (existingKeys.has(jobKey(job.source, job.sourceJobId))) {
+        const key = jobKey(job.source, job.sourceJobId);
+        if (existingKeyReasons.get(key) === "duplicate") {
+          const canonicalId = canonicalByDuplicateKey.get(key);
+          if (canonicalId) {
+            duplicateRows.push(toDuplicateRow(job, canonicalId));
+            canonicalJobIdsSeen.add(canonicalId);
+          }
+          continue;
+        }
+        if (existingKeys.has(key)) {
           toUpsert.push(entry);
           continue;
         }
@@ -372,11 +388,43 @@ export class SupabaseJobRepository implements JobRepository {
     const uniqueFingerprints = [...new Set(fingerprints)];
     if (uniqueFingerprints.length === 0) return result;
 
-    const { data, error } = await this.client.from("jobs").select("id, fingerprint").in("fingerprint", uniqueFingerprints);
+    const { data, error } = await this.client
+      .from("jobs")
+      .select("id, fingerprint, inactive_reason")
+      .in("fingerprint", uniqueFingerprints);
     if (error) throw toAppError(error);
 
     for (const row of data ?? []) {
+      // A row deactivated as `duplicate` is never canonical: recordDuplicates
+      // would reactivate it (#242).
+      if (row.inactive_reason === "duplicate") continue;
       if (!result.has(row.fingerprint)) result.set(row.fingerprint, row.id);
+    }
+    return result;
+  }
+
+  // Canonical job ids for rows deactivated as `duplicate`, from their
+  // job_duplicates provenance row. One query per source, not per job.
+  private async findCanonicalByDuplicateKeys(jobs: NormalizedJob[]): Promise<Map<string, string>> {
+    const result = new Map<string, string>();
+    const idsBySource = new Map<JobSource, string[]>();
+    for (const job of jobs) {
+      const ids = idsBySource.get(job.source) ?? [];
+      ids.push(job.sourceJobId);
+      idsBySource.set(job.source, ids);
+    }
+
+    for (const [source, sourceJobIds] of idsBySource) {
+      const { data, error } = await this.client
+        .from("job_duplicates")
+        .select("source_job_id, canonical_job_id")
+        .eq("source", source)
+        .in("source_job_id", sourceJobIds);
+      if (error) throw toAppError(error);
+
+      for (const row of data ?? []) {
+        result.set(jobKey(source, row.source_job_id), row.canonical_job_id);
+      }
     }
     return result;
   }
@@ -403,7 +451,8 @@ export class SupabaseJobRepository implements JobRepository {
   // a time so the upsert's inserted/updated split can be computed without a
   // PostgREST `or()` filter (which is awkward to build safely from
   // arbitrary source_job_id values).
-  private async findExistingKeys(jobs: NormalizedJob[]): Promise<Set<string>> {
+  // Returns key -> inactive_reason (null when none).
+  private async findExistingKeys(jobs: NormalizedJob[]): Promise<Map<string, string | null>> {
     const idsBySource = new Map<JobSource, string[]>();
     for (const job of jobs) {
       const ids = idsBySource.get(job.source) ?? [];
@@ -411,17 +460,17 @@ export class SupabaseJobRepository implements JobRepository {
       idsBySource.set(job.source, ids);
     }
 
-    const keys = new Set<string>();
+    const keys = new Map<string, string | null>();
     for (const [source, sourceJobIds] of idsBySource) {
       const { data, error } = await this.client
         .from("jobs")
-        .select("source_job_id")
+        .select("source_job_id, inactive_reason")
         .eq("source", source)
         .in("source_job_id", sourceJobIds);
       if (error) throw toAppError(error);
 
       for (const row of data ?? []) {
-        keys.add(jobKey(source, row.source_job_id));
+        keys.set(jobKey(source, row.source_job_id), row.inactive_reason ?? null);
       }
     }
 
