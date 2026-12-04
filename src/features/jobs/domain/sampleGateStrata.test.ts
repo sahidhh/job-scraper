@@ -20,6 +20,7 @@ function row(overrides: Partial<GateSampleRow> = {}): GateSampleRow {
     title: `Engineer ${nextId}`,
     companyName: "Example Co",
     url: `https://example.com/job/${nextId}`,
+    isActive: true,
     keywordScore: 0.5,
     aiScore: null,
     ineligibleReason: null,
@@ -86,4 +87,18 @@ describe("sampleGateStrata", () => {
     expect(answerKey).toEqual({ [manual.id]: "notify", [aiBelowGate.id]: "belowNotify" });
   });
 
+
+  it("never samples an expired job: the labeller needs a live posting", () => {
+    const rows = [
+      ...Array.from({ length: 5 }, () => row({ aiScore: 0.9, isActive: false })),
+      ...Array.from({ length: 3 }, () => row({ aiScore: 0.9 })),
+      row({ keywordScore: 0.1, isActive: false }),
+    ];
+
+    const { answerKey } = sampleGateStrata(rows, OPTS);
+
+    const expired = new Set(rows.filter((r) => !r.isActive).map((r) => r.id));
+    expect(Object.keys(answerKey)).toHaveLength(3);
+    expect(Object.keys(answerKey).some((id) => expired.has(id))).toBe(false);
+  });
 });

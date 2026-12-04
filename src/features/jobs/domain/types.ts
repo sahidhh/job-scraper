@@ -336,5 +336,7 @@ export type GateRow = Pick<
   JobWithScore,
   "keywordScore" | "aiScore" | "ineligibleReason" | "retryCount" | "manualScore"
 > & { id: string };
-export type GateSampleRow = GateRow & { title: string; companyName: string; url: string };
+// isActive: expired jobs still count in the metrics (the gate ran on them),
+// but the labelling sample skips them because the labeller needs a live post.
+export type GateSampleRow = GateRow & { title: string; companyName: string; url: string; isActive: boolean };
 export type GateLabel = { jobId: string; relevant: boolean };

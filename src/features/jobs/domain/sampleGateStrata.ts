@@ -35,7 +35,7 @@ function shuffle<T>(items: readonly T[], random: () => number): T[] {
 }
 
 function stratumOf(row: GateSampleRow, opts: GateSampleOptions): GateStratum | null {
-  if (row.ineligibleReason !== null || row.keywordScore === null) return null;
+  if (!row.isActive || row.ineligibleReason !== null || row.keywordScore === null) return null;
   const score = judgedScore(row);
   if (score !== null && score >= opts.notifyThreshold) return "notify";
   if (row.aiScore !== null) return "belowNotify";
@@ -46,7 +46,8 @@ function stratumOf(row: GateSampleRow, opts: GateSampleOptions): GateStratum | n
 /**
  * Draws the blind labelling sample for proof 1: three strata (notify-passing,
  * AI-scored below notify, gate-skipped), each a seeded random pick, then all
- * shuffled together. Input is sorted by id first, so the same seed gives the
+ * shuffled together. Expired jobs are never sampled: the labeller needs a
+ * live posting (they still count in computeGateMetrics). Input is sorted by id first, so the same seed gives the
  * same sample whatever order the repository paged the rows in. A short
  * stratum gives all of its rows. The stratum per job goes only to answerKey;
  * csvRows carry no score or stratum, so the labeller cannot see them.

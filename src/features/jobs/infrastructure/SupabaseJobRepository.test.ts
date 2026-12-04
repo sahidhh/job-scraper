@@ -1108,6 +1108,7 @@ describe("SupabaseJobRepository", () => {
       title: "React Developer",
       company_name: "Acme",
       url: `https://example.com/jobs/${id}`,
+      is_active: true,
       manual_score: null,
       ineligible_reason: null,
       job_scores,
@@ -1131,7 +1132,8 @@ describe("SupabaseJobRepository", () => {
       expect(first?.range).toHaveBeenCalledWith(0, 999);
       expect(second?.range).toHaveBeenCalledWith(1000, 1999);
       for (const builder of [first, second]) {
-        expect(builder?.eq).toHaveBeenCalledWith("is_active", true);
+        // Option A (2026-12-04): expired jobs count in n; the sampler drops them.
+        expect(builder?.eq).not.toHaveBeenCalledWith("is_active", expect.anything());
         expect(builder?.eq).toHaveBeenCalledWith("job_scores.role_selection_id", "role-selection-1");
         expect(builder?.eq).toHaveBeenCalledWith("job_scores.resume_version", 3);
         expect(builder?.order).toHaveBeenCalledWith("id", { ascending: true });
@@ -1142,7 +1144,7 @@ describe("SupabaseJobRepository", () => {
       const { client } = queuedSupabaseClient([
         {
           data: [
-            { ...gateRow("scored"), manual_score: 70, ineligible_reason: "geo_locked" },
+            { ...gateRow("scored"), is_active: false, manual_score: 70, ineligible_reason: "geo_locked" },
             gateRow("other-version", []),
           ],
           error: null,
@@ -1158,6 +1160,7 @@ describe("SupabaseJobRepository", () => {
           title: "React Developer",
           companyName: "Acme",
           url: "https://example.com/jobs/scored",
+          isActive: false,
           keywordScore: 0.4,
           aiScore: 0.8,
           manualScore: 70,
@@ -1169,6 +1172,7 @@ describe("SupabaseJobRepository", () => {
           title: "React Developer",
           companyName: "Acme",
           url: "https://example.com/jobs/other-version",
+          isActive: true,
           keywordScore: null,
           aiScore: null,
           manualScore: null,

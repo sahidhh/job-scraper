@@ -182,12 +182,12 @@ function toDashboardJob(row: DashboardJobRow): JobWithScore {
 // listGateRows: only the columns computeGateMetrics and the labelling sample
 // read. The job_scores embed is filtered to one (role, resume) pair, so it
 // holds zero or one row.
-type GateJobRow = Pick<DashboardJobRow, "id" | "title" | "company_name" | "url" | "manual_score" | "ineligible_reason"> & {
+type GateJobRow = Pick<DashboardJobRow, "id" | "title" | "company_name" | "url" | "is_active" | "manual_score" | "ineligible_reason"> & {
   job_scores: Pick<DashboardJobRow["job_scores"][number], "keyword_score" | "ai_score" | "retry_count">[];
 };
 
 const GATE_SELECT =
-  "id, title, company_name, url, manual_score, ineligible_reason, job_scores!left(keyword_score, ai_score, retry_count, role_selection_id)";
+  "id, title, company_name, url, is_active, manual_score, ineligible_reason, job_scores!left(keyword_score, ai_score, retry_count, role_selection_id)";
 
 const GATE_PAGE_SIZE = 1000;
 
@@ -198,6 +198,7 @@ function toGateSampleRow(row: GateJobRow): GateSampleRow {
     title: row.title,
     companyName: row.company_name,
     url: row.url,
+    isActive: row.is_active,
     keywordScore: score?.keyword_score ?? null,
     aiScore: score?.ai_score ?? null,
     manualScore: row.manual_score,
@@ -805,7 +806,6 @@ export class SupabaseJobRepository implements JobRepository {
       const { data, error } = await this.client
         .from("jobs")
         .select(GATE_SELECT)
-        .eq("is_active", true)
         .eq("job_scores.role_selection_id", roleSelectionId)
         .eq("job_scores.resume_version", resumeVersion)
         .order("id", { ascending: true })

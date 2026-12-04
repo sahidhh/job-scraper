@@ -96,7 +96,7 @@ export interface JobRepository {
   ): Promise<JobsPage>;
 
   /**
-   * Every active job joined with job_scores for (roleSelectionId,
+   * Every job (active and expired; each row carries isActive) joined with job_scores for (roleSelectionId,
    * resumeVersion), paged past PostgREST's 1,000-row cap with no row limit.
    * Read-only. Same score rule as findForDashboard: jobs scored only against
    * another resume version come back with null scores. Feeds the gate

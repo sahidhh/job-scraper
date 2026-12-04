@@ -88,6 +88,7 @@ const gateSampleRowSchema = z.object({
   title: z.string(),
   companyName: z.string(),
   url: z.string(),
+  isActive: z.boolean(),
   keywordScore: z.number().nullable(),
   aiScore: z.number().nullable(),
   manualScore: z.number().nullable(),

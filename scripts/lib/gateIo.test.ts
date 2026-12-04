@@ -21,6 +21,7 @@ function row(overrides: Partial<GateSampleRow> = {}): GateSampleRow {
     title: `Engineer ${nextId}`,
     companyName: "Example Co",
     url: `https://example.com/job/${nextId}`,
+    isActive: true,
     keywordScore: 0.5,
     aiScore: null,
     ineligibleReason: null,
@@ -70,6 +71,9 @@ describe("parseGateRowsJson", () => {
     const good = [row({ aiScore: 0.9 })];
     expect(parseGateRowsJson(JSON.stringify(good))).toEqual(good);
     expect(() => parseGateRowsJson(JSON.stringify([{ id: "job-1" }]))).toThrow();
+    const noIsActive: Partial<GateSampleRow> = row();
+    delete noIsActive.isActive;
+    expect(() => parseGateRowsJson(JSON.stringify([noIsActive]))).toThrow();
     expect(() => parseGateRowsJson(JSON.stringify([row({ ineligibleReason: null }), { ...row(), ineligibleReason: "nope" }]))).toThrow();
   });
 });

@@ -11,7 +11,8 @@
 - The job-scraper runs a keyword gate before the LLM. Each job gets a keyword score first.
 - A job is gate-skipped when it has no AI score, no manual score, and a keyword score below the keyword threshold (default 0.25).
 - Notify-passing jobs have a judged score at or above the notify threshold (default 0.75).
-- Gate skip rate = gate-skipped jobs / eligible jobs, measured on the full eligible set.
+- Gate skip rate = gate-skipped jobs / eligible jobs, measured on the full eligible set, active and expired jobs (the gate ran on both).
+- The labelling sample takes active jobs only, so every posting can still be opened.
 - Precision = relevant labelled jobs / labelled notify-passing jobs.
 
 ### Sample
