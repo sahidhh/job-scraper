@@ -11,7 +11,7 @@ import type {
   UpdateStatusInput,
   UpsertResult,
 } from "@/features/jobs/domain/types";
-import type { GateSampleRow } from "@/features/jobs/domain/computeGateMetrics";
+import type { GateSampleRow } from "@/features/jobs/domain/types";
 import { computeFingerprint } from "@/features/jobs/application/computeFingerprint";
 import { computeJobStats, judgedScore } from "@/features/jobs/domain/computeJobStats";
 import { isAboveShrug } from "@/features/scoring/domain/scoreBands";

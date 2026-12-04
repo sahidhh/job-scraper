@@ -1,6 +1,8 @@
 # Keyword gate metrics
 
-{gateSkipRate}% of {n} jobs never reach the LLM; precision {k}/{notifyLabelled} on hand-labelled jobs
+{gateSkipPct}% of {n} jobs never reach the LLM; precision {notifyRelevant}/{notifyLabelled} on hand-labelled jobs
+
+<!-- Fill from gate:metrics output: {gateSkipPct} = gateSkipRate x 100, one decimal; {notifyRelevant}/{notifyLabelled} from the JSON. -->
 
 ## Results
 

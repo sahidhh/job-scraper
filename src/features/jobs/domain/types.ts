@@ -329,3 +329,12 @@ export interface JobStats {
   ineligibleCount: number;
   total: number;
 }
+
+// Gate metrics proof (#255). A row as listGateRows returns it: the scoring
+// fields computeJobStats reads, plus the id and the fields the labeller sees.
+export type GateRow = Pick<
+  JobWithScore,
+  "keywordScore" | "aiScore" | "ineligibleReason" | "retryCount" | "manualScore"
+> & { id: string };
+export type GateSampleRow = GateRow & { title: string; companyName: string; url: string };
+export type GateLabel = { jobId: string; relevant: boolean };

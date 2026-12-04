@@ -1,5 +1,4 @@
-import type { GateSampleRow } from "./computeGateMetrics";
-import type { CompanyHistoryPage, CreateStatusInput, Job, JobFilters, JobsPage, JobStatus, NormalizedJob, UpdateStatusInput, UpsertResult } from "./types";
+import type { CompanyHistoryPage, GateSampleRow, CreateStatusInput, Job, JobFilters, JobsPage, JobStatus, NormalizedJob, UpdateStatusInput, UpsertResult } from "./types";
 
 export interface JobRepository {
   /**

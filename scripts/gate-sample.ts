@@ -1,44 +1,20 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import type { GateSampleRow } from "@/features/jobs/domain/computeGateMetrics";
+import { sampleGateStrata } from "@/features/jobs/domain/sampleGateStrata";
 import {
+  GATE_SOURCE_USAGE,
+  loadLiveGateRows,
   parseGateRowsJson,
+  readGateThresholds,
   resolveGateSource,
-  sampleGateStrata,
   toGateLabelsCsv,
-} from "@/features/jobs/domain/sampleGateStrata";
-import { optionalEnv } from "@/shared/infrastructure/env";
+} from "./lib/gateIo";
 
 // Proof 1 (R1): writes a blind, seeded labelling sample for the keyword gate.
 // Exactly one source: --rows-json <file> (dry run, no Supabase) or --live.
 const USAGE = `usage: npm run gate:sample -- (--rows-json <file> | --live) [--role-selection <id>] [--resume-version <n>] [--out-dir <dir>] [--seed <n>]
-  --rows-json  read GateSampleRow[] from a file; never touches Supabase
-  --live       read all scored rows from Supabase (default: active role selection + active resume)`;
-
-async function loadLiveRows(roleSelectionArg?: string, resumeVersionArg?: string): Promise<GateSampleRow[]> {
-  // Lazy imports: a --rows-json run never loads or constructs the Supabase client.
-  const [{ createSupabaseServiceClient }, { SupabaseJobRepository }, { SupabaseResumeRepository }, { SupabaseRoleRepository }] =
-    await Promise.all([
-      import("@/shared/infrastructure/supabaseClient"),
-      import("@/features/jobs/infrastructure/SupabaseJobRepository"),
-      import("@/features/resume/infrastructure/SupabaseResumeRepository"),
-      import("@/features/roles/infrastructure/SupabaseRoleRepository"),
-    ]);
-  const client = createSupabaseServiceClient();
-
-  const roleSelectionId = roleSelectionArg ?? (await new SupabaseRoleRepository(client).getActiveSelection())?.id;
-  if (!roleSelectionId) throw new Error("no --role-selection and no active role selection");
-  const resumeVersion =
-    resumeVersionArg !== undefined
-      ? Number(resumeVersionArg)
-      : (await new SupabaseResumeRepository(client).getActive())?.version;
-  if (resumeVersion === undefined || !Number.isInteger(resumeVersion)) {
-    throw new Error("no valid --resume-version and no active resume");
-  }
-  console.log(`[gate-sample] role selection ${roleSelectionId}, resume version ${resumeVersion}`);
-  return new SupabaseJobRepository(client).listGateRows(roleSelectionId, resumeVersion);
-}
+${GATE_SOURCE_USAGE}`;
 
 async function main(): Promise<void> {
   const { values } = parseArgs({
@@ -60,14 +36,13 @@ async function main(): Promise<void> {
   const rows =
     source.kind === "rowsJson"
       ? parseGateRowsJson(readFileSync(source.path, "utf8"))
-      : await loadLiveRows(values["role-selection"], values["resume-version"]);
+      : await loadLiveGateRows((line) => console.log(`[gate-sample] ${line}`), values["role-selection"], values["resume-version"]);
   if (source.kind === "rowsJson") {
     console.log(`[gate-sample] dry run: ${rows.length} rows from ${source.path} (no role selection / resume version)`);
   }
 
   const seed = Number(values.seed ?? "255");
-  const keywordThreshold = Number(optionalEnv("KEYWORD_THRESHOLD", "0.25"));
-  const notifyThreshold = Number(optionalEnv("NOTIFY_THRESHOLD", "0.75"));
+  const { keywordThreshold, notifyThreshold } = readGateThresholds();
   const { csvRows, answerKey } = sampleGateStrata(rows, {
     seed,
     notify: 20,

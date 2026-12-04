@@ -1,7 +1,6 @@
-import { z } from "zod";
-import { INELIGIBLE_REASON_LABELS, type IneligibleReason } from "@/features/scoring/domain/classifyEligibility";
 import { judgedScore } from "./computeJobStats";
-import type { GateLabel, GateSampleRow } from "./computeGateMetrics";
+import { isGateSkipped } from "./computeGateMetrics";
+import type { GateSampleRow } from "./types";
 
 export type GateStratum = "notify" | "belowNotify" | "gateSkipped";
 
@@ -15,8 +14,6 @@ export type GateSampleOptions = {
   keywordThreshold: number;
   notifyThreshold: number;
 };
-
-const CSV_COLUMNS = ["jobId", "title", "company", "url", "relevant"] as const;
 
 // mulberry32: small, seedable, good enough to draw a labelling sample.
 function seededRandom(seed: number): () => number {
@@ -42,7 +39,7 @@ function stratumOf(row: GateSampleRow, opts: GateSampleOptions): GateStratum | n
   const score = judgedScore(row);
   if (score !== null && score >= opts.notifyThreshold) return "notify";
   if (row.aiScore !== null) return "belowNotify";
-  if (row.manualScore === null && row.keywordScore < opts.keywordThreshold) return "gateSkipped";
+  if (isGateSkipped(row, opts.keywordThreshold)) return "gateSkipped";
   return null;
 }
 
@@ -78,104 +75,4 @@ export function sampleGateStrata(
     return { jobId: row.id, title: row.title, company: row.companyName, url: row.url, relevant: "" as const };
   });
   return { csvRows, answerKey };
-}
-
-function csvField(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-}
-
-export function toGateLabelsCsv(rows: readonly GateCsvRow[]): string {
-  const lines = [CSV_COLUMNS.join(","), ...rows.map((row) => CSV_COLUMNS.map((c) => csvField(row[c])).join(","))];
-  return `${lines.join("\n")}\n`;
-}
-
-function parseCsv(text: string): string[][] {
-  const records: string[][] = [];
-  let record: string[] = [];
-  let field = "";
-  let quoted = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (quoted) {
-      if (ch === '"' && text[i + 1] === '"') {
-        field += '"';
-        i += 1;
-      } else if (ch === '"') {
-        quoted = false;
-      } else {
-        field += ch;
-      }
-    } else if (ch === '"') {
-      quoted = true;
-    } else if (ch === ",") {
-      record.push(field);
-      field = "";
-    } else if (ch === "\n" || ch === "\r") {
-      if (ch === "\r" && text[i + 1] === "\n") i += 1;
-      record.push(field);
-      records.push(record);
-      record = [];
-      field = "";
-    } else {
-      field += ch;
-    }
-  }
-  if (field !== "" || record.length > 0) {
-    record.push(field);
-    records.push(record);
-  }
-  return records.filter((r) => r.some((value) => value.trim() !== ""));
-}
-
-const TRUE_VALUES = new Set(["1", "true", "yes", "y"]);
-const FALSE_VALUES = new Set(["0", "false", "no", "n"]);
-
-/** Reads a filled labels.csv. Rows with an empty `relevant` are unlabelled and skipped. */
-export function parseGateLabelsCsv(text: string): GateLabel[] {
-  const [header, ...records] = parseCsv(text.replace(/^﻿/, ""));
-  const jobIdIndex = header?.indexOf("jobId") ?? -1;
-  const relevantIndex = header?.indexOf("relevant") ?? -1;
-  if (jobIdIndex < 0 || relevantIndex < 0) throw new Error("labels CSV needs a jobId and a relevant column");
-
-  const labels: GateLabel[] = [];
-  for (const record of records) {
-    const jobId = (record[jobIdIndex] ?? "").trim();
-    const value = (record[relevantIndex] ?? "").trim().toLowerCase();
-    if (value === "") continue;
-    if (TRUE_VALUES.has(value)) labels.push({ jobId, relevant: true });
-    else if (FALSE_VALUES.has(value)) labels.push({ jobId, relevant: false });
-    else throw new Error(`labels CSV: job ${jobId} has relevant="${value}"; use 1/0, yes/no or true/false`);
-  }
-  return labels;
-}
-
-const ineligibleReasonSchema = z.custom<IneligibleReason>(
-  (value) => typeof value === "string" && Object.hasOwn(INELIGIBLE_REASON_LABELS, value),
-);
-
-const gateSampleRowSchema = z.object({
-  id: z.string(),
-  title: z.string(),
-  companyName: z.string(),
-  url: z.string(),
-  keywordScore: z.number().nullable(),
-  aiScore: z.number().nullable(),
-  manualScore: z.number().nullable(),
-  ineligibleReason: ineligibleReasonSchema.nullable(),
-  retryCount: z.number().nullable(),
-});
-
-/** Parses a --rows-json dry-run file (an array of GateSampleRow, as listGateRows returns). */
-export function parseGateRowsJson(text: string): GateSampleRow[] {
-  return z.array(gateSampleRowSchema).parse(JSON.parse(text));
-}
-
-export type GateSource = { kind: "rowsJson"; path: string } | { kind: "live" };
-
-/** The gate scripts need exactly one source; null means print usage and exit 2. */
-export function resolveGateSource(args: { rowsJson?: string; live?: boolean }): GateSource | null {
-  const hasRowsJson = args.rowsJson !== undefined;
-  const live = args.live === true;
-  if (hasRowsJson === live) return null;
-  return args.rowsJson !== undefined ? { kind: "rowsJson", path: args.rowsJson } : { kind: "live" };
 }

@@ -1,23 +1,26 @@
-import { computeJobStats, judgedScore } from "./computeJobStats";
-
-// computeJobStats does not export its row type; derive it from the function
-// signature (same pattern as computeJobStats.test.ts) instead of copying it.
-type StatsRow = Parameters<typeof computeJobStats>[0][number];
-
-export type GateRow = StatsRow & { id: string };
-export type GateSampleRow = GateRow & { title: string; companyName: string; url: string };
-
-export type GateLabel = { jobId: string; relevant: boolean };
+import { judgedScore } from "./computeJobStats";
+import type { GateLabel, GateRow } from "./types";
 
 export type GateMetrics = {
   n: number;
   gateSkipped: number;
   gateSkipRate: number;
   notifyLabelled: number;
+  notifyRelevant: number;
   precision: number | null;
   belowGateLabelled: number;
   belowGateRelevant: number;
 };
+
+/**
+ * The keyword gate rule, shared by the metrics and the labelling sample so
+ * the two can never drift: no AI score, no manual score, and a keyword score
+ * below the threshold. A row AI-scored under an older, lower threshold is not
+ * gate-skipped. Callers exclude ineligible rows first.
+ */
+export function isGateSkipped(row: GateRow, keywordThreshold: number): boolean {
+  return row.aiScore === null && row.manualScore === null && row.keywordScore !== null && row.keywordScore < keywordThreshold;
+}
 
 /**
  * Measures the keyword gate and the notify cut for one (role, resume) row set.
@@ -48,7 +51,7 @@ export function computeGateMetrics(
     if (row.ineligibleReason !== null || row.keywordScore === null) continue;
     n += 1;
 
-    const skipped = row.aiScore === null && row.manualScore === null && row.keywordScore < opts.keywordThreshold;
+    const skipped = isGateSkipped(row, opts.keywordThreshold);
     if (skipped) gateSkipped += 1;
 
     const relevant = relevantByJobId.get(row.id);
@@ -70,6 +73,7 @@ export function computeGateMetrics(
     gateSkipped,
     gateSkipRate: n === 0 ? 0 : gateSkipped / n,
     notifyLabelled,
+    notifyRelevant,
     precision: notifyLabelled === 0 ? null : notifyRelevant / notifyLabelled,
     belowGateLabelled,
     belowGateRelevant,

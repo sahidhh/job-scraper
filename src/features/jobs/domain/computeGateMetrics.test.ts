@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { makeJob } from "@/components/dashboard/testJobFixture";
-import { computeGateMetrics, type GateRow } from "./computeGateMetrics";
+import { computeGateMetrics } from "./computeGateMetrics";
+import type { GateRow } from "./types";
 
 const OPTS = { keywordThreshold: 0.25, notifyThreshold: 0.75 };
 
@@ -28,6 +29,7 @@ describe("computeGateMetrics", () => {
       gateSkipped: 1,
       gateSkipRate: 1,
       notifyLabelled: 0,
+      notifyRelevant: 0,
       precision: null,
       belowGateLabelled: 1,
       belowGateRelevant: 1,
@@ -76,6 +78,7 @@ describe("computeGateMetrics", () => {
       OPTS,
     );
     expect(metrics.notifyLabelled).toBe(2);
+    expect(metrics.notifyRelevant).toBe(1);
     expect(metrics.precision).toBe(0.5);
   });
 
@@ -135,6 +138,7 @@ describe("computeGateMetrics", () => {
       gateSkipped: 0,
       gateSkipRate: 0,
       notifyLabelled: 0,
+      notifyRelevant: 0,
       precision: null,
       belowGateLabelled: 0,
       belowGateRelevant: 0,
