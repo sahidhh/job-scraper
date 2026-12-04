@@ -329,3 +329,14 @@ export interface JobStats {
   ineligibleCount: number;
   total: number;
 }
+
+// Gate metrics proof (#255). A row as listGateRows returns it: the scoring
+// fields computeJobStats reads, plus the id and the fields the labeller sees.
+export type GateRow = Pick<
+  JobWithScore,
+  "keywordScore" | "aiScore" | "ineligibleReason" | "retryCount" | "manualScore"
+> & { id: string };
+// isActive: expired jobs still count in the metrics (the gate ran on them),
+// but the labelling sample skips them because the labeller needs a live post.
+export type GateSampleRow = GateRow & { title: string; companyName: string; url: string; isActive: boolean };
+export type GateLabel = { jobId: string; relevant: boolean };

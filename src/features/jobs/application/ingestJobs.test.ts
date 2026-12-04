@@ -25,6 +25,7 @@ function makeRepository(): JobRepository {
     getById: vi.fn(),
     upsertMany: vi.fn().mockResolvedValue({ inserted: 0, updated: 0, duplicates: 0 }),
     findUnscored: vi.fn(),
+    listGateRows: vi.fn(),
     findForDashboard: vi.fn(),
     markExpiredJobs: vi.fn(),
     listStatuses: vi.fn(),

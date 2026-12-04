@@ -31,6 +31,8 @@
     "report:sources": "tsx scripts/report-sources.ts",
     "report:matches": "tsx scripts/report-top-matches.ts",
     "export:matches": "tsx scripts/export-top-matches.ts",
+    "gate:sample": "tsx scripts/gate-sample.ts",
+    "gate:metrics": "tsx scripts/gate-metrics.ts",
     "fetch:matches": "tsx scripts/fetch-matches.ts",
     "enrich:contacts": "tsx scripts/enrich-export-contacts.ts",
     "discover:career-pages": "tsx scripts/discover-career-pages.ts",

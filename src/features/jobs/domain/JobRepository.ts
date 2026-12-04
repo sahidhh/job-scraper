@@ -1,4 +1,4 @@
-import type { CompanyHistoryPage, CreateStatusInput, Job, JobFilters, JobsPage, JobStatus, NormalizedJob, UpdateStatusInput, UpsertResult } from "./types";
+import type { CompanyHistoryPage, GateSampleRow, CreateStatusInput, Job, JobFilters, JobsPage, JobStatus, NormalizedJob, UpdateStatusInput, UpsertResult } from "./types";
 
 export interface JobRepository {
   /**
@@ -94,6 +94,15 @@ export interface JobRepository {
     keywordThreshold: number,
     maxAiRetries: number,
   ): Promise<JobsPage>;
+
+  /**
+   * Every job (active and expired; each row carries isActive) joined with job_scores for (roleSelectionId,
+   * resumeVersion), paged past PostgREST's 1,000-row cap with no row limit.
+   * Read-only. Same score rule as findForDashboard: jobs scored only against
+   * another resume version come back with null scores. Feeds the gate
+   * metrics proof (computeGateMetrics) and its labelling sample.
+   */
+  listGateRows(roleSelectionId: string, resumeVersion: number): Promise<GateSampleRow[]>;
 
   /**
    * Marks active jobs that haven't been seen for `thresholdDays` as inactive

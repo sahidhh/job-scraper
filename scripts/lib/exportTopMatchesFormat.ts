@@ -369,7 +369,7 @@ const CSV_COLUMNS = [
   "description",
 ] as const;
 
-function escapeCsvCell(value: string): string {
+export function escapeCsvCell(value: string): string {
   if (/[",\n\r]/.test(value)) {
     return `"${value.replace(/"/g, '""')}"`;
   }

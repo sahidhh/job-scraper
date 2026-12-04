@@ -8,6 +8,7 @@ coverage/
 verification-reports/
 reports/top-matches/
 reports/outreach/
+gate-out/
 .oauth-token.json
 oauth-client.json
 __pycache__/
