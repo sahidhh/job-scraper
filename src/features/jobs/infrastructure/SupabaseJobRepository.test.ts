@@ -1100,4 +1100,104 @@ describe("SupabaseJobRepository", () => {
       expect(result).toEqual({ jobs: [expect.objectContaining({ id: "job-1" })], hasMore: false });
     });
   });
+
+  describe("listGateRows", () => {
+    const scoreRow = { keyword_score: 0.4, ai_score: 0.8, retry_count: 0, role_selection_id: "role-selection-1" };
+    const gateRow = (id: string, job_scores: (typeof scoreRow)[] = [scoreRow]) => ({
+      id,
+      title: "React Developer",
+      company_name: "Acme",
+      url: `https://example.com/jobs/${id}`,
+      manual_score: null,
+      ineligible_reason: null,
+      job_scores,
+    });
+
+    it("pages with range() until a short page and concatenates both pages", async () => {
+      const page1 = Array.from({ length: 1000 }, (_, i) => gateRow(`job-${i}`));
+      const page2 = [gateRow("job-1000")];
+      const { client, builders } = queuedSupabaseClient([
+        { data: page1, error: null },
+        { data: page2, error: null },
+      ]);
+      const repo = new SupabaseJobRepository(client);
+
+      const result = await repo.listGateRows("role-selection-1", 3);
+
+      expect(result).toHaveLength(1001);
+      expect(result[1000]?.id).toBe("job-1000");
+      expect(builders).toHaveLength(2);
+      const [first, second] = builders as Record<string, ReturnType<typeof vi.fn>>[];
+      expect(first?.range).toHaveBeenCalledWith(0, 999);
+      expect(second?.range).toHaveBeenCalledWith(1000, 1999);
+      for (const builder of [first, second]) {
+        expect(builder?.eq).toHaveBeenCalledWith("is_active", true);
+        expect(builder?.eq).toHaveBeenCalledWith("job_scores.role_selection_id", "role-selection-1");
+        expect(builder?.eq).toHaveBeenCalledWith("job_scores.resume_version", 3);
+        expect(builder?.order).toHaveBeenCalledWith("id", { ascending: true });
+      }
+    });
+
+    it("maps scores, and gives null scores to rows with no score for this resume version", async () => {
+      const { client } = queuedSupabaseClient([
+        {
+          data: [
+            { ...gateRow("scored"), manual_score: 70, ineligible_reason: "geo_locked" },
+            gateRow("other-version", []),
+          ],
+          error: null,
+        },
+      ]);
+      const repo = new SupabaseJobRepository(client);
+
+      const result = await repo.listGateRows("role-selection-1", 3);
+
+      expect(result).toEqual([
+        {
+          id: "scored",
+          title: "React Developer",
+          companyName: "Acme",
+          url: "https://example.com/jobs/scored",
+          keywordScore: 0.4,
+          aiScore: 0.8,
+          manualScore: 70,
+          ineligibleReason: "geo_locked",
+          retryCount: 0,
+        },
+        {
+          id: "other-version",
+          title: "React Developer",
+          companyName: "Acme",
+          url: "https://example.com/jobs/other-version",
+          keywordScore: null,
+          aiScore: null,
+          manualScore: null,
+          ineligibleReason: null,
+          retryCount: null,
+        },
+      ]);
+    });
+
+    it("makes no write call on the client", async () => {
+      const { client, builders } = queuedSupabaseClient([{ data: [gateRow("job-1")], error: null }]);
+      const repo = new SupabaseJobRepository(client);
+
+      await repo.listGateRows("role-selection-1", 3);
+
+      expect(client.from).toHaveBeenCalledWith("jobs");
+      expect(client.rpc).not.toHaveBeenCalled();
+      for (const builder of builders) {
+        for (const write of ["insert", "update", "upsert", "delete"]) {
+          expect(Object.keys(builder)).not.toContain(write);
+        }
+      }
+    });
+
+    it("throws when a page query errors", async () => {
+      const { client } = queuedSupabaseClient([{ data: null, error: { message: "boom" } }]);
+      const repo = new SupabaseJobRepository(client);
+
+      await expect(repo.listGateRows("role-selection-1", 3)).rejects.toThrow();
+    });
+  });
 });

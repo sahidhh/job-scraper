@@ -16,6 +16,7 @@ function makeRepository(): JobRepository {
     getById: vi.fn(),
     upsertMany: vi.fn(),
     findUnscored: vi.fn(),
+    listGateRows: vi.fn(),
     findForDashboard: vi.fn(),
     markExpiredJobs: vi.fn(),
     listStatuses: vi.fn(),

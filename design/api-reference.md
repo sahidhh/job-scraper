@@ -736,6 +736,21 @@ Returns dataset-level scoring statistics for the dashboard stat line. Runs two C
 
 Called by `/dashboard` after `findForDashboard`; falls back to page-derived counts on query failure.
 
+### `JobRepository.listGateRows`
+
+**File:** `src/features/jobs/domain/JobRepository.ts` / `SupabaseJobRepository.ts`
+
+```typescript
+listGateRows(
+  roleSelectionId: string,
+  resumeVersion: number
+): Promise<GateSampleRow[]>
+```
+
+Read-only. Returns every active job joined with `job_scores` for the given role + version, paged with `.range()` past the PostgREST 1,000-row cap (no row limit). Same score rule as `findForDashboard`: jobs scored only against another resume version come back with null scores. Row = `GateRow` (`id`, `keywordScore`, `aiScore`, `manualScore`, `ineligibleReason`, `retryCount`) plus `title`, `companyName`, `url` (`computeGateMetrics.ts`).
+
+Used only by the offline gate-metrics scripts (keyword-gate skip rate and labelling sample); no page or action calls it.
+
 ---
 
 ## 6. Shared HTTP Utility

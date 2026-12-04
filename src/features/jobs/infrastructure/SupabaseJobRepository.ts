@@ -11,6 +11,7 @@ import type {
   UpdateStatusInput,
   UpsertResult,
 } from "@/features/jobs/domain/types";
+import type { GateSampleRow } from "@/features/jobs/domain/computeGateMetrics";
 import { computeFingerprint } from "@/features/jobs/application/computeFingerprint";
 import { computeJobStats, judgedScore } from "@/features/jobs/domain/computeJobStats";
 import { isAboveShrug } from "@/features/scoring/domain/scoreBands";
@@ -175,6 +176,33 @@ function toDashboardJob(row: DashboardJobRow): JobWithScore {
     manualStandout: row.manual_standout,
     manualVerify: row.manual_verify,
     manualRequirements: row.manual_requirements,
+  };
+}
+
+// listGateRows: only the columns computeGateMetrics and the labelling sample
+// read. The job_scores embed is filtered to one (role, resume) pair, so it
+// holds zero or one row.
+type GateJobRow = Pick<DashboardJobRow, "id" | "title" | "company_name" | "url" | "manual_score" | "ineligible_reason"> & {
+  job_scores: Pick<DashboardJobRow["job_scores"][number], "keyword_score" | "ai_score" | "retry_count">[];
+};
+
+const GATE_SELECT =
+  "id, title, company_name, url, manual_score, ineligible_reason, job_scores!left(keyword_score, ai_score, retry_count, role_selection_id)";
+
+const GATE_PAGE_SIZE = 1000;
+
+function toGateSampleRow(row: GateJobRow): GateSampleRow {
+  const score = row.job_scores[0];
+  return {
+    id: row.id,
+    title: row.title,
+    companyName: row.company_name,
+    url: row.url,
+    keywordScore: score?.keyword_score ?? null,
+    aiScore: score?.ai_score ?? null,
+    manualScore: row.manual_score,
+    ineligibleReason: row.ineligible_reason as GateSampleRow["ineligibleReason"],
+    retryCount: score?.retry_count ?? null,
   };
 }
 
@@ -769,6 +797,26 @@ export class SupabaseJobRepository implements JobRepository {
       .select("id");
     if (error) throw toAppError(error);
     return (data ?? []).length;
+  }
+
+  async listGateRows(roleSelectionId: string, resumeVersion: number): Promise<GateSampleRow[]> {
+    const rows: GateSampleRow[] = [];
+    for (let from = 0; ; from += GATE_PAGE_SIZE) {
+      const { data, error } = await this.client
+        .from("jobs")
+        .select(GATE_SELECT)
+        .eq("is_active", true)
+        .eq("job_scores.role_selection_id", roleSelectionId)
+        .eq("job_scores.resume_version", resumeVersion)
+        .order("id", { ascending: true })
+        .range(from, from + GATE_PAGE_SIZE - 1)
+        .returns<GateJobRow[]>();
+      if (error) throw toAppError(error);
+      const page = data ?? [];
+      rows.push(...page.map(toGateSampleRow));
+      if (page.length < GATE_PAGE_SIZE) break;
+    }
+    return rows;
   }
 
   async findCompanyHistory(companyName: string, offset: number, limit: number): Promise<CompanyHistoryPage> {
