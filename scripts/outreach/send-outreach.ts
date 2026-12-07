@@ -317,6 +317,75 @@ function sleep(ms: number): Promise<void> {
   return new Promise((res) => setTimeout(res, ms));
 }
 
+export async function connectTcpWithOptionalProxy(
+  targetHost: string,
+  targetPort: number,
+  proxyUrlStr: string | undefined = process.env.HTTPS_PROXY || process.env.HTTP_PROXY,
+): Promise<net.Socket> {
+  if (!proxyUrlStr) {
+    return new Promise<net.Socket>((res, rej) => {
+      const s = net.createConnection({ host: targetHost, port: targetPort });
+      s.setTimeout(30_000, () => s.destroy(new Error(`TCP connection to ${targetHost}:${targetPort} timed out`)));
+      s.once("connect", () => {
+        s.setTimeout(0);
+        res(s);
+      });
+      s.once("error", rej);
+    });
+  }
+
+  const proxyUrl = new URL(proxyUrlStr);
+  const proxyHost = proxyUrl.hostname;
+  const proxyPort = Number(proxyUrl.port || (proxyUrl.protocol === "https:" ? 443 : 80));
+
+  return new Promise<net.Socket>((res, rej) => {
+    const sock = net.createConnection({ host: proxyHost, port: proxyPort });
+    sock.setTimeout(30_000, () => sock.destroy(new Error(`Proxy CONNECT to ${targetHost}:${targetPort} timed out`)));
+    let headerBuf = "";
+
+    const cleanup = () => {
+      sock.off("readable", onReadable);
+      sock.off("error", onError);
+    };
+    const onError = (err: Error) => {
+      cleanup();
+      rej(err);
+    };
+    const onReadable = () => {
+      while (true) {
+        const byte = sock.read(1) as Buffer | null;
+        if (!byte) break;
+        headerBuf += byte.toString("latin1");
+        if (headerBuf.endsWith("\r\n\r\n")) {
+          cleanup();
+          sock.setTimeout(0);
+          const statusLine = headerBuf.slice(0, headerBuf.indexOf("\r\n"));
+          if (!/^HTTP\/1\.[01]\s+200\b/i.test(statusLine)) {
+            sock.destroy();
+            rej(new Error(`Proxy CONNECT ${targetHost}:${targetPort} rejected: ${statusLine}`));
+            return;
+          }
+          res(sock);
+          return;
+        }
+        if (headerBuf.length > 16_384) {
+          cleanup();
+          sock.destroy();
+          rej(new Error("Proxy CONNECT response headers too large"));
+          return;
+        }
+      }
+    };
+
+    sock.once("error", onError);
+    sock.on("readable", onReadable);
+    sock.once("connect", () => {
+      const hostHeader = targetHost.includes(":") ? `[${targetHost}]:${targetPort}` : `${targetHost}:${targetPort}`;
+      sock.write(`CONNECT ${hostHeader} HTTP/1.1\r\nHost: ${hostHeader}\r\n\r\n`);
+    });
+  });
+}
+
 async function runSmtpSend(
   drafts: readonly OutreachDraft[],
   gmailUser: string,
@@ -328,12 +397,7 @@ async function runSmtpSend(
   jitterMax: number,
 ): Promise<number> {
   console.log(`[outreach:send] Connecting to smtp.gmail.com:587 (STARTTLS) as ${gmailUser}...`);
-  const rawSock = await new Promise<net.Socket>((res, rej) => {
-    const s = net.createConnection({ host: "smtp.gmail.com", port: 587 });
-    s.setTimeout(30_000, () => s.destroy(new Error("SMTP connection timed out")));
-    s.once("connect", () => res(s));
-    s.once("error", rej);
-  });
+  const rawSock = await connectTcpWithOptionalProxy("smtp.gmail.com", 587);
 
   const client = new LineSocket(rawSock);
   try {
@@ -413,11 +477,12 @@ async function runImapDrafts(
   ledger: SendLedger,
 ): Promise<number> {
   console.log(`[outreach:draft] Connecting to imap.gmail.com:993 as ${gmailUser}...`);
+  const rawSock = await connectTcpWithOptionalProxy("imap.gmail.com", 993);
   const tlsSock = await new Promise<tls.TLSSocket>((res, rej) => {
-    const ts = tls.connect({ host: "imap.gmail.com", port: 993, servername: "imap.gmail.com" }, () =>
+    const ts = tls.connect({ socket: rawSock, servername: "imap.gmail.com", minVersion: "TLSv1.2" }, () =>
       res(ts),
     );
-    ts.setTimeout(30_000, () => ts.destroy(new Error("IMAP connection timed out")));
+    ts.setTimeout(30_000, () => ts.destroy(new Error("IMAP TLS handshake timed out")));
     ts.once("error", rej);
   });
 

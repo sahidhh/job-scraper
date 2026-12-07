@@ -1,9 +1,12 @@
+import { createServer as createHttpServer } from "node:http";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createConnection, createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildRawMimeMessage,
+  connectTcpWithOptionalProxy,
   dotStuffSmtp,
   filterDrafts,
   loadEnvFile,
@@ -120,5 +123,42 @@ describe("send-outreach", () => {
     expect([...opts.idsFilter]).toEqual(["g2-01", "g2-02"]);
     expect(opts.jitterMin).toBe(8);
     expect(opts.jitterMax).toBe(18);
+  });
+
+  it("tunnels TCP through HTTP CONNECT proxy when HTTPS_PROXY is set", async () => {
+    const echoServer = createTcpServer((sock) => {
+      sock.write("220 mock smtp\r\n");
+      sock.end();
+    });
+    await new Promise<void>((res) => echoServer.listen(0, "127.0.0.1", () => res()));
+    const echoPort = (echoServer.address() as { port: number }).port;
+
+    const proxyServer = createHttpServer();
+    proxyServer.on("connect", (req, clientSock) => {
+      const [, portStr] = (req.url ?? "").split(":");
+      const target = createConnection(Number(portStr), "127.0.0.1", () => {
+        clientSock.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        target.pipe(clientSock);
+        clientSock.pipe(target);
+      });
+    });
+    await new Promise<void>((res) => proxyServer.listen(0, "127.0.0.1", () => res()));
+    const proxyPort = (proxyServer.address() as { port: number }).port;
+
+    try {
+      const sock = await connectTcpWithOptionalProxy(
+        "127.0.0.1",
+        echoPort,
+        `http://127.0.0.1:${proxyPort}`,
+      );
+      const data = await new Promise<string>((res) => {
+        sock.once("data", (buf) => res(buf.toString("utf8")));
+      });
+      expect(data).toBe("220 mock smtp\r\n");
+      sock.destroy();
+    } finally {
+      proxyServer.close();
+      echoServer.close();
+    }
   });
 });
