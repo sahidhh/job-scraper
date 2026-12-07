@@ -318,13 +318,8 @@ def filter_drafts(
     limit: int | None,
 ) -> list[dict[str, Any]]:
     sent_emails = {
-        entry.get("recipientEmail", "").lower()
+        entry.get("recipientEmail", "").strip().lower()
         for entry in ledger.get("entries", {}).values()
-        if entry.get("status") == "sent"
-    }
-    sent_ids = {
-        draft_id
-        for draft_id, entry in ledger.get("entries", {}).items()
         if entry.get("status") == "sent"
     }
 
@@ -336,7 +331,9 @@ def filter_drafts(
             continue
         if ids_filter and draft_id not in ids_filter:
             continue
-        if draft_id in sent_ids or recipient.lower() in sent_emails:
+        # Key deduplication on recipientEmail rather than draftId because each
+        # prepare-outreach-groups run restarts draftId numbering at g1-01..g3-NN.
+        if recipient.lower() in sent_emails:
             continue
         selected.append(draft)
 
@@ -460,7 +457,9 @@ def record_ledger_entry(
     status: str,
     transport: str,
 ) -> None:
-    ledger.setdefault("entries", {})[draft["draftId"]] = {
+    # Key by normalized recipientEmail so subsequent batches don't overwrite prior g1-01..g3-NN entries.
+    entry_key = draft["recipientEmail"].strip().lower()
+    ledger.setdefault("entries", {})[entry_key] = {
         "draftId": draft["draftId"],
         "recipientEmail": draft["recipientEmail"],
         "companyName": draft["companyName"],
