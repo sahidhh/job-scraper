@@ -48,4 +48,20 @@ Three strata, seeded (seed 255), shuffled together:
 - The three strata are sampled on purpose. Do not pool them into one rate.
 - Job descriptions were truncated to 1,800 characters for the judge.
 
+## Re-measure at NOTIFY_THRESHOLD 0.70 (2026-12-14)
+
+The box already ran `NOTIFY_THRESHOLD=0.70`. Fresh seed 301, same method, same blind-judge rule, 1,549 eligible jobs.
+
+| Measure | 2026-12-04 (0.75) | 2026-12-14 (0.70) |
+|---|---|---|
+| Alert precision | 6 of 10 | 16 of 18 |
+| Judged relevant, below the alert threshold | 12 of 15 | 8 of 15 |
+| Gate-skipped judged relevant | 0 of 15 | 0 of 15 |
+| Gate skip rate | 20.2% | 19.6% |
+
+- The two runs use different seeds and different judge runs. Do not read the precision change as an effect size.
+- The sample was drawn at 0.70, so it holds only 4 labelled jobs at 0.75 or higher. It cannot show precision for 0.65.
+- Below 0.70, 8 of 15 sampled jobs were relevant. A cut to 0.65 may add some of them. Measure with a sample drawn at 0.65 before the change.
+- Still open: a human spot check of 10 labels.
+
 Reproduce: `npm run gate:sample -- --live` and `npm run gate:metrics -- --live --labels <csv>` (or `--rows-json <file>` for an export).
